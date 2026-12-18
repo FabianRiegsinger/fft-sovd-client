@@ -75,9 +75,8 @@ Notes and guesses:
 
 - Everything is kept in memory; restarting the server forgets uploads and
   updates and resets versions.
-- An update id can only be registered once per server run (OpenSOVD answers
-  `409 update-id-exists`). To flash the same file again, set another update id
-  in the app's advanced options, or restart the server.
+- OpenSOVD accepts each update id once per server run (`409 update-id-exists`).
+  The client gives every flash run its own id, so flashing the same file again works.
 - The flashing steps are simulated; a real ECU flash goes through a diagnostic
   adapter (for example OpenSOVD's Classic Diagnostic Adapter over UDS).
 
