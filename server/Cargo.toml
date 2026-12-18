@@ -1,0 +1,38 @@
+# Local SOVD test server for fft-sovd-client. Not part of the main workspace:
+# it pins the Rust toolchain that Eclipse OpenSOVD needs (see rust-toolchain.toml).
+[package]
+name = "fft-sovd-testserver"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "Eclipse OpenSOVD server with demo ECUs for testing fft-sovd-client"
+
+[workspace]
+
+[[bin]]
+name = "fft-sovd-testserver"
+path = "src/main.rs"
+
+[dependencies]
+# Eclipse OpenSOVD, pinned to the same commit as docker/opensovd-gateway.
+opensovd-core = { git = "https://github.com/eclipse-opensovd/opensovd-core", rev = "07152d027465918f88df97810815b0f79cf6f1d1" }
+opensovd-models = { git = "https://github.com/eclipse-opensovd/opensovd-core", rev = "07152d027465918f88df97810815b0f79cf6f1d1" }
+opensovd-providers = { git = "https://github.com/eclipse-opensovd/opensovd-core", rev = "07152d027465918f88df97810815b0f79cf6f1d1" }
+opensovd-server = { git = "https://github.com/eclipse-opensovd/opensovd-core", rev = "07152d027465918f88df97810815b0f79cf6f1d1" }
+opensovd-mocks = { git = "https://github.com/eclipse-opensovd/opensovd-core", rev = "07152d027465918f88df97810815b0f79cf6f1d1" }
+opensovd-extra = { git = "https://github.com/eclipse-opensovd/opensovd-core", rev = "07152d027465918f88df97810815b0f79cf6f1d1", features = ["trace"] }
+
+async-trait = "0.1"
+clap = { version = "4", features = ["derive", "env"] }
+futures = "0.3"
+schemars = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tokio = { version = "1", features = ["macros", "net", "rt", "signal", "sync", "time"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+
+[profile.release]
+debug = false

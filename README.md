@@ -11,6 +11,7 @@ and flashing, built in Rust with [Tauri 2](https://v2.tauri.app). It targets
 | `crates/sovd-client` | Reusable SOVD HTTP client library (`sovd_client`) |
 | `apps/desktop/src-tauri` | Tauri backend (`fft-sovd-client-desktop`): commands that wrap the client |
 | `apps/desktop/src` | Frontend: Svelte 5 + TypeScript + Vite, no UI framework |
+| `server` | Local OpenSOVD test server with demo ECUs: `server/start.sh` ([details](server/README.md)) |
 
 ## Develop
 
