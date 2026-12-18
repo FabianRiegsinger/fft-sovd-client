@@ -1,0 +1,30 @@
+//! Tauri shell for the Sleak SOVD client.
+//!
+//! Conventions for adding features:
+//! - Commands live in `commands/<area>.rs`, are `async`, return
+//!   `Result<T, CommandError>` and are registered in [`run`].
+//! - Long-running work reports progress with events named
+//!   `sovd://<area>/<event>` (e.g. `sovd://updates/progress`).
+//! - Shared state is [`state::AppState`], held in Tauri's managed state.
+
+mod commands;
+mod error;
+mod state;
+
+/// Starts the desktop app.
+///
+/// # Panics
+/// If the Tauri runtime fails to start, there is nothing to recover to.
+#[allow(clippy::expect_used)]
+pub fn run() {
+    tauri::Builder::default()
+        .manage(state::AppState::default())
+        .invoke_handler(tauri::generate_handler![
+            commands::connection::connect,
+            commands::connection::disconnect,
+            commands::connection::connection_status,
+            commands::entities::list_components,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running Sleak");
+}
