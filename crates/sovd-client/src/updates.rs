@@ -203,7 +203,7 @@ const UPLOAD_TIMEOUT: Duration = Duration::from_hours(1);
 
 impl SovdClient {
     fn updates_url(&self, entity: Option<&EntityRef>, tail: &[&str]) -> Result<Url> {
-        let mut segs = entity.map(EntityRef::segments).unwrap_or_default();
+        let mut segs = entity.map_or_else(Vec::new, EntityRef::segments);
         segs.push("updates");
         segs.extend_from_slice(tail);
         self.url(&segs)

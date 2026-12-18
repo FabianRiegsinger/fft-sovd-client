@@ -109,7 +109,7 @@ impl Printer {
         }
         writeln!(out)?;
         for p in &e.entities {
-            let pct = p.progress.map(|v| format!(" {v}%")).unwrap_or_default();
+            let pct = p.progress.map_or_else(String::new, |v| format!(" {v}%"));
             writeln!(out, "        {}: {:?}{pct}", p.entity, p.status)?;
         }
         out.flush()?;

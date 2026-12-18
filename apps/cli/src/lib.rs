@@ -263,17 +263,13 @@ pub async fn run(cli: &Cli, out: &mut impl Write) -> Result<(), CliError> {
             writeln!(out, "Base URI: {}", client.base_url())?;
             let mut t = Table::new(["VERSION", "BASE URI", "VENDOR"]);
             for v in &versions.sovd_info {
-                let vendor = v
-                    .vendor_info
-                    .as_ref()
-                    .map(|i| {
-                        [i.name.as_deref(), i.version.as_deref()]
-                            .into_iter()
-                            .flatten()
-                            .collect::<Vec<_>>()
-                            .join(" ")
-                    })
-                    .unwrap_or_default();
+                let vendor = v.vendor_info.as_ref().map_or_else(String::new, |i| {
+                    [i.name.as_deref(), i.version.as_deref()]
+                        .into_iter()
+                        .flatten()
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                });
                 t.row([v.version.clone(), v.base_uri.clone(), vendor]);
             }
             t.write(out)?;
@@ -416,7 +412,7 @@ async fn run_faults(
                 t.row([
                     f.display_code.clone().unwrap_or_else(|| f.code.clone()),
                     f.fault_name.clone(),
-                    f.severity.map(|s| s.to_string()).unwrap_or_default(),
+                    f.severity.map_or_else(String::new, |s| s.to_string()),
                     f.scope.clone().unwrap_or_default(),
                 ]);
             }

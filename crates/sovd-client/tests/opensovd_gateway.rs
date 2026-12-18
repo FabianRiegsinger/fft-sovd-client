@@ -51,7 +51,7 @@ async fn discovers_v1_through_version_info() {
 async fn server_capabilities_link_entity_collections() {
     let Some(c) = client().await else { return };
     let caps = c.server_capabilities().await.expect("caps");
-    assert!(caps.id.is_empty());
+    assert_eq!(caps.id, "");
     assert!(caps.components.is_some());
     assert!(caps.apps.is_some());
     assert!(caps.areas.is_some());
