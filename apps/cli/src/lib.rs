@@ -13,6 +13,7 @@ use serde::Serialize;
 use sovd_client::models::DataCategory;
 use sovd_client::{DataQuery, EntityKind, EntityRef, FaultQuery, SovdClient};
 
+mod flash;
 mod table;
 
 use table::Table;
@@ -84,6 +85,43 @@ pub enum Command {
     /// Read faults (DTCs).
     #[command(subcommand)]
     Faults(FaultsCmd),
+    /// Flash a package: upload, register, prepare and execute an update.
+    /// Ctrl-C stops waiting; the server may still finish the update.
+    Flash(FlashArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct FlashArgs {
+    /// The package file.
+    pub package: std::path::PathBuf,
+    /// The component the package is flashed to, e.g. ecu1.
+    #[arg(long, short = 't')]
+    pub target: String,
+    /// Entity whose bulk-data store receives the file, e.g. apps/update-example.
+    #[arg(long)]
+    pub upload_to: EntityArg,
+    /// Bulk-data category to upload into.
+    #[arg(long, default_value = "updates")]
+    pub category: String,
+    /// Update id. Defaults to the file name.
+    #[arg(long)]
+    pub id: Option<String>,
+    /// Update display name. Defaults to the id.
+    #[arg(long)]
+    pub name: Option<String>,
+    /// Entity that holds the updates collection. Default: vehicle level.
+    /// On the OpenSOVD gateway this is the same app as --upload-to.
+    #[arg(long)]
+    pub updates_on: Option<EntityArg>,
+    /// Use one automated call instead of prepare + execute.
+    #[arg(long)]
+    pub automated: bool,
+    /// Time between status polls, in milliseconds.
+    #[arg(long, default_value_t = 1000)]
+    pub poll_ms: u64,
+    /// Give up on a phase after this many seconds.
+    #[arg(long)]
+    pub phase_timeout: Option<u64>,
 }
 
 #[derive(Debug, Subcommand)]
@@ -185,6 +223,8 @@ pub enum CliError {
     Io(#[from] std::io::Error),
     #[error("could not encode JSON: {0}")]
     Json(#[from] serde_json::Error),
+    #[error("flash {0}")]
+    Flash(#[from] sovd_client::flash::FlashError),
 }
 
 /// Builds the client: discovers the SOVD version unless `--no-discover`.
@@ -275,6 +315,7 @@ pub async fn run(cli: &Cli, out: &mut impl Write) -> Result<(), CliError> {
         }
         Command::Data(cmd) => run_data(&client, cmd, json, out).await?,
         Command::Faults(cmd) => run_faults(&client, cmd, json, out).await?,
+        Command::Flash(args) => flash::run(&client, args, json, out).await?,
     }
     Ok(())
 }
@@ -495,6 +536,29 @@ mod tests {
             parse_category("x-oem-foo"),
             DataCategory::Custom("x-oem-foo".into())
         );
+    }
+
+    #[test]
+    fn parses_flash_arguments() {
+        let cli = Cli::try_parse_from([
+            "fft-sovd",
+            "flash",
+            "fw.bin",
+            "-t",
+            "ecu",
+            "--upload-to",
+            "apps/ota_manager",
+            "--updates-on",
+            "apps/ota_manager",
+            "--automated",
+        ])
+        .unwrap();
+        let Command::Flash(f) = cli.command else {
+            panic!("not a flash command")
+        };
+        assert_eq!(f.upload_to.0, EntityRef::app("ota_manager"));
+        assert!(f.automated);
+        assert_eq!(f.category, "updates");
     }
 
     #[test]

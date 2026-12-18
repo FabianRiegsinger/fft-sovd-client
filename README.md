@@ -51,6 +51,10 @@ fft-sovd entity components/hpc
 fft-sovd data list components/hpc --category identData
 fft-sovd data read components/hpc/ecu1 vin
 fft-sovd faults list components/hpc --status state=active --json
+
+# Flash: upload, register, prepare, execute, with progress lines (Ctrl-C stops waiting)
+fft-sovd flash ecu-fw.bin --target ecu \
+  --upload-to apps/ota_manager --updates-on apps/ota_manager
 ```
 
 `--url` and `--token` can also come from `FFT_SOVD_URL` and `FFT_SOVD_TOKEN`.
