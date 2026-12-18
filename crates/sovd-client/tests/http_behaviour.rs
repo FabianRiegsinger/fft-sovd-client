@@ -28,7 +28,7 @@ async fn sends_bearer_token_and_accept_header() {
         .bearer_token("s3cret")
         .build()
         .unwrap();
-    assert!(c.list_components().await.unwrap().is_empty());
+    assert_eq!(c.list_components().await.unwrap(), Vec::new());
 }
 
 #[tokio::test]
