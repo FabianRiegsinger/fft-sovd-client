@@ -1,7 +1,7 @@
 [package]
-name = "sleak-desktop"
+name = "fft-sovd-client-desktop"
 version = "0.1.0"
-description = "Sleak SOVD client desktop app"
+description = "fft-sovd-client desktop app"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
@@ -11,7 +11,7 @@ publish = false
 workspace = true
 
 [lib]
-name = "sleak_desktop_lib"
+name = "fft_sovd_client_desktop_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

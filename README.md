@@ -1,4 +1,4 @@
-# sleak-sovd-client
+# fft-sovd-client
 
 Free and open source SOVD (ISO 17978) client with a desktop UI for diagnostics
 and flashing, built in Rust with [Tauri 2](https://v2.tauri.app). It targets
@@ -9,7 +9,7 @@ and flashing, built in Rust with [Tauri 2](https://v2.tauri.app). It targets
 | Path | What it is |
 | --- | --- |
 | `crates/sovd-client` | Reusable SOVD HTTP client library (`sovd_client`) |
-| `apps/desktop/src-tauri` | Tauri backend (`sleak-desktop`): commands that wrap the client |
+| `apps/desktop/src-tauri` | Tauri backend (`fft-sovd-client-desktop`): commands that wrap the client |
 | `apps/desktop/src` | Frontend: Svelte 5 + TypeScript + Vite, no UI framework |
 
 ## Develop

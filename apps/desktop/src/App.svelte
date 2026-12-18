@@ -10,8 +10,8 @@
 <div class="shell">
   <aside>
     <div class="brand">
-      <span class="logo">S</span>
-      <span>Sleak</span>
+      <span class="logo">F</span>
+      <span>fft-sovd-client</span>
     </div>
     <nav>
       {#each nav as item (item.id)}

@@ -2,5 +2,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    sleak_desktop_lib::run();
+    fft_sovd_client_desktop_lib::run();
 }

@@ -1,8 +1,8 @@
 # Eclipse OpenSOVD gateway with mock entities, built from source at a pinned
 # commit. Used by the sovd-client integration tests.
 #
-#   docker build -t sleak/opensovd-gateway docker/opensovd-gateway
-#   docker run --rm -p 7690:7690 sleak/opensovd-gateway
+#   docker build -t fft-sovd-client/opensovd-gateway docker/opensovd-gateway
+#   docker run --rm -p 7690:7690 fft-sovd-client/opensovd-gateway
 #
 # The upstream image ghcr.io/eclipse-opensovd/opensovd-gateway works the same
 # way (`docker run -p 7690:7690 ghcr.io/eclipse-opensovd/opensovd-gateway --mock`);
