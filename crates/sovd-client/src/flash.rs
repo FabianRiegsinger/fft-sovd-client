@@ -46,7 +46,7 @@ pub struct FlashPlan {
     /// name plus a time stamp, so flashing the same file again gets a new id.
     #[serde(default)]
     pub update_id: Option<String>,
-    /// Display name for the update. Defaults to the id.
+    /// Display name for the update. Defaults to the package file name.
     #[serde(default)]
     pub update_name: Option<String>,
     /// The entity the package is flashed to (the target ECU / component id).
@@ -286,7 +286,10 @@ async fn run_inner(
     );
     let manifest = UpdateManifest {
         id: Some(id.clone()),
-        update_name: plan.update_name.clone().unwrap_or_else(|| id.clone()),
+        update_name: plan
+            .update_name
+            .clone()
+            .unwrap_or_else(|| file_name.clone()),
         size,
         automated: (plan.mode == FlashMode::Automated).then_some(true),
         notes: None,
