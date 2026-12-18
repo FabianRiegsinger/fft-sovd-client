@@ -7,7 +7,7 @@
 
 use std::sync::Arc;
 
-use sovd_client::flash::{run_flash, FlashMode, FlashPlan};
+use sovd_client::flash::{run_flash, software_version, FlashMode, FlashPlan};
 use sovd_client::{EntityRef, SovdClient};
 use tokio_util::sync::CancellationToken;
 
@@ -49,7 +49,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             ents.join(" ")
         );
     });
-    let id = run_flash(&client, &plan, CancellationToken::new(), sink).await?;
-    println!("done: {id}");
+    let ecu = EntityRef::component(target.as_str());
+    let before = software_version(&client, &ecu).await?;
+    let result = run_flash(&client, &plan, CancellationToken::new(), sink).await;
+    let after = software_version(&client, &ecu).await?;
+    println!("software version: {before:?} -> {after:?}");
+    println!("done: {}", result?);
     Ok(())
 }

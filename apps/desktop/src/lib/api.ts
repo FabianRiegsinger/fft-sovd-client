@@ -33,4 +33,7 @@ export const api = {
   flashStart: (plan: FlashPlan) => invoke<void>("flash_start", { plan }),
   /** Stops following the running flash. The server may still finish it. */
   flashCancel: () => invoke<void>("flash_cancel"),
+  /** The component's installed software version (`sw.version`), or null if it has none. */
+  softwareVersion: (component: string) =>
+    invoke<string | null>("component_software_version", { component }),
 };

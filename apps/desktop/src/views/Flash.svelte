@@ -27,6 +27,24 @@
   let components = $state<Component[]>([]);
   api.listComponents().then((c) => (components = c)).catch(() => {});
 
+  // Installed software version of the target, read from its `sw.version`.
+  // undefined = not known yet, null = the ECU does not report one.
+  let installedVersion = $state<string | null | undefined>(undefined);
+  let versionTimer: ReturnType<typeof setTimeout> | undefined;
+  $effect(() => {
+    const target = targetEntity.trim();
+    installedVersion = undefined;
+    clearTimeout(versionTimer);
+    if (!target) return;
+    versionTimer = setTimeout(async () => {
+      const v = await api.softwareVersion(target).catch(() => null);
+      if (targetEntity.trim() === target) installedVersion = v;
+    }, 300);
+  });
+
+  // Before/after for the run shown in the progress card.
+  let flashed = $state<{ target: string; before: string | null | undefined; after?: string | null } | null>(null);
+
   const packageName = $derived(packagePath.split(/[\\/]/).pop() ?? "");
   const canStart = $derived(packagePath !== "" && targetEntity.trim() !== "" && uploadId.trim() !== "");
 
@@ -65,7 +83,10 @@
       current = isFinal(e.stage) && e.stage !== "completed" && current
         ? { ...e, overallPercent: current.overallPercent }
         : e;
-      if (isFinal(e.stage)) cancelling = false;
+      if (isFinal(e.stage)) {
+        cancelling = false;
+        readVersionAfter();
+      }
       const text = e.message ?? e.stage;
       const last = log[log.length - 1];
       if (!last || last.text !== text || last.stage !== e.stage) {
@@ -75,6 +96,16 @@
   });
   onDestroy(() => unlisten?.());
 
+  async function readVersionAfter() {
+    const run = flashed;
+    if (!run) return;
+    const after = await api.softwareVersion(run.target).catch(() => null);
+    if (flashed === run) {
+      flashed = { ...run, after };
+      if (targetEntity.trim() === run.target) installedVersion = after;
+    }
+  }
+
   async function browse() {
     const p = await pickPackage();
     if (p) packagePath = p;
@@ -82,6 +113,7 @@
 
   async function start() {
     startError = null;
+    flashed = { target: targetEntity.trim(), before: installedVersion };
     log = [];
     reached = -1;
     current = {
@@ -110,6 +142,7 @@
 
   function reset() {
     current = null;
+    flashed = null;
     log = [];
     reached = -1;
   }
@@ -142,6 +175,9 @@
         <datalist id="flash-components">
           {#each components as c}<option value={c.id}>{c.name}</option>{/each}
         </datalist>
+        <span class="hint">
+          {#if installedVersion}Installed software <code>{installedVersion}</code>{:else}&nbsp;{/if}
+        </span>
       </label>
       <div class="field">
         <span class="label">Mode</span>
@@ -231,6 +267,19 @@
 
       {#if current.stage === "failed" || current.stage === "cancelled"}
         <div class="banner {current.stage}">{current.message}</div>
+      {/if}
+
+      {#if flashed && flashed.after !== undefined && (flashed.before || flashed.after)}
+        <div class="versions" class:changed={flashed.after !== flashed.before}>
+          <span class="ver-label">{flashed.target} software</span>
+          {#if flashed.after === flashed.before}
+            <code>{flashed.after}</code><span class="ver-note">unchanged</span>
+          {:else}
+            <code class="old">{flashed.before ?? "unknown"}</code>
+            <span class="arrow" aria-label="changed to">→</span>
+            <code class="new">{flashed.after ?? "unknown"}</code>
+          {/if}
+        </div>
       {/if}
 
       {#if current.entities.length > 0}
@@ -357,6 +406,18 @@
   .banner.failed { background: color-mix(in srgb, var(--c-bad) 10%, transparent); color: var(--c-bad); }
   .banner.cancelled { background: var(--c-soft); color: var(--c-muted); }
 
+  .hint { font-size: 12px; color: var(--c-muted); min-height: 18px; margin-top: -2px; }
+  .versions {
+    display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 13px;
+    padding: 10px 12px; border-radius: 8px; background: var(--c-soft);
+  }
+  .versions.changed { background: color-mix(in srgb, var(--c-ok) 10%, transparent); }
+  .ver-label { color: var(--c-muted); margin-right: 4px; }
+  .versions code { background: var(--c-bg); }
+  .versions code.old { color: var(--c-muted); text-decoration: line-through; }
+  .versions code.new { color: var(--c-ok); font-weight: 600; }
+  .arrow { color: var(--c-muted); }
+  .ver-note { color: var(--c-muted); font-size: 12px; }
   .entities { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
   .entities li { display: grid; grid-template-columns: 120px 1fr 80px; align-items: center; gap: 12px; font-size: 13px; }
   .ent-name { font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
