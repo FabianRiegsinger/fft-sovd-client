@@ -17,37 +17,44 @@
     }
   }
 
+  // Two-letter badge from the name, e.g. "Body Control Module" -> "BC".
+  function initials(c: Component): string {
+    const words = (c.name || c.id).split(/[\s_-]+/).filter(Boolean);
+    const s = words.length > 1 ? words[0][0] + words[1][0] : (words[0] ?? "?").slice(0, 2);
+    return s.toUpperCase();
+  }
+
   load();
 </script>
 
-<header>
-  <div>
-    <h1>Components</h1>
-    <p class="muted">ECUs and other components the server exposes.</p>
-  </div>
+<div class="toolbar">
+  <span class="muted">{loading ? "Loading…" : `${items.length} component${items.length === 1 ? "" : "s"}`}</span>
   <button onclick={load} disabled={loading}>Refresh</button>
-</header>
+</div>
 
 {#if error}
-  <p class="error">{error}</p>
-{:else if loading}
-  <p class="muted">Loading…</p>
-{:else if items.length === 0}
+  <div class="card error">{error}</div>
+{:else if !loading && items.length === 0}
   <div class="card muted">The server reports no components.</div>
-{:else}
+{:else if items.length > 0}
   <div class="grid">
     {#each items as c (c.id)}
-      <div class="card">
-        <h2>{c.name || c.id}</h2>
-        <p class="mono muted">{c.id}</p>
+      <div class="card item">
+        <span class="chip-icon">{initials(c)}</span>
+        <div class="text">
+          <h2>{c.name || c.id}</h2>
+          <p class="mono muted">{c.id}</p>
+        </div>
       </div>
     {/each}
   </div>
 {/if}
 
 <style>
-  header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 24px; }
-  header p { margin: 6px 0 0; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
-  .grid p { margin: 4px 0 0; }
+  .toolbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 14px; }
+  .item { display: flex; align-items: center; gap: 14px; padding: 16px 18px; }
+  .text { min-width: 0; }
+  .text h2, .text p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .text p { margin: 2px 0 0; }
 </style>

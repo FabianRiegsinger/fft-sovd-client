@@ -1,35 +1,74 @@
-/* Design tokens. Light by default, dark follows the OS setting. */
+/* Design tokens: frosted glass panels over a soft warm gradient.
+   Light by default, dark follows the OS setting. */
 :root {
-  --bg: #f6f7f9;
-  --surface: #ffffff;
-  --surface-2: #f0f2f5;
-  --border: #e3e6eb;
-  --text: #14171c;
-  --text-muted: #646b78;
-  --accent: #2f6bff;
-  --accent-soft: #e8efff;
-  --ok: #1f9d55;
+  /* Backdrop */
+  --bg: #eceae7;
+  --bg-glow-1: #f1cba6;
+  --bg-glow-2: #e4dcef;
+  --bg-glow-3: #dfe5ea;
+
+  /* Glass */
+  --glass: rgb(255 255 255 / 0.52);
+  --glass-strong: rgb(255 255 255 / 0.78);
+  --glass-border: rgb(255 255 255 / 0.75);
+  --glass-blur: saturate(170%) blur(22px);
+  --glass-shadow: 0 1px 0 rgb(255 255 255 / 0.6) inset, 0 10px 30px -12px rgb(60 40 20 / 0.18);
+
+  /* Kept for views that use the older names */
+  --surface: var(--glass-strong);
+  --surface-2: rgb(255 255 255 / 0.45);
+  --border: rgb(120 100 80 / 0.14);
+
+  --text: #1d1a17;
+  --text-muted: #7c756e;
+  --accent: #c2733a;
+  --accent-2: #e6a56c;
+  --accent-grad: linear-gradient(180deg, var(--accent-2), var(--accent));
+  --accent-soft: rgb(194 115 58 / 0.14);
+  --ink: #161412;
+  --ink-text: #ffffff;
+  --ok: #2b9a63;
   --warn: #c98a00;
-  --danger: #d93a3a;
-  --radius: 10px;
-  --radius-sm: 6px;
-  --shadow: 0 1px 2px rgb(16 24 40 / 6%), 0 1px 3px rgb(16 24 40 / 8%);
-  --font: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --danger: #d2463a;
+
+  /* The one dark feature panel (progress, activity) */
+  --night: linear-gradient(150deg, #2a2522 0%, #121110 55%, #0b0a0a 100%);
+  --night-text: #f3eee9;
+  --night-muted: #9d958d;
+  --night-line: rgb(255 255 255 / 0.1);
+
+  --radius: 18px;
+  --radius-sm: 12px;
+  --shadow: var(--glass-shadow);
+  --font: "Inter", "SF Pro Text", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
   color-scheme: light dark;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #0f1115;
-    --surface: #161a20;
-    --surface-2: #1d222a;
-    --border: #262c35;
-    --text: #e8ebf0;
-    --text-muted: #8a93a3;
-    --accent: #5b8cff;
-    --accent-soft: #1b2540;
-    --shadow: none;
+    --bg: #141210;
+    --bg-glow-1: #4a2e1a;
+    --bg-glow-2: #241f2c;
+    --bg-glow-3: #1a2026;
+
+    --glass: rgb(38 34 31 / 0.5);
+    --glass-strong: rgb(48 43 39 / 0.72);
+    --glass-border: rgb(255 255 255 / 0.08);
+    --glass-shadow: 0 1px 0 rgb(255 255 255 / 0.05) inset, 0 12px 32px -12px rgb(0 0 0 / 0.6);
+
+    --surface-2: rgb(255 255 255 / 0.05);
+    --border: rgb(255 255 255 / 0.09);
+
+    --text: #f1ece7;
+    --text-muted: #9a928a;
+    --accent: #d9874b;
+    --accent-2: #f0b07a;
+    --accent-soft: rgb(217 135 75 / 0.18);
+    --ink: #f1ece7;
+    --ink-text: #161412;
+
+    --night: linear-gradient(150deg, #3a2a1f 0%, #1a1513 55%, #0d0c0b 100%);
   }
 }
 
@@ -38,48 +77,101 @@
 html, body, #app { height: 100%; margin: 0; }
 
 body {
-  background: var(--bg);
   color: var(--text);
   font: 14px/1.5 var(--font);
   -webkit-font-smoothing: antialiased;
+  background:
+    radial-gradient(60% 70% at 0% 0%, var(--bg-glow-1) 0%, transparent 70%),
+    radial-gradient(50% 60% at 100% 10%, var(--bg-glow-2) 0%, transparent 70%),
+    radial-gradient(70% 60% at 70% 100%, var(--bg-glow-3) 0%, transparent 70%),
+    var(--bg);
+  background-attachment: fixed;
 }
 
-h1, h2, h3 { margin: 0; font-weight: 600; letter-spacing: -0.01em; }
-h1 { font-size: 20px; }
-h2 { font-size: 15px; }
+h1, h2, h3 { margin: 0; font-weight: 650; letter-spacing: -0.02em; }
+h1 { font-size: 26px; }
+h2 { font-size: 15px; letter-spacing: -0.01em; }
+
+/* Frosted panel. Everything that sits on the backdrop uses this. */
+.glass, .card {
+  background: var(--glass);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-shadow);
+  border-radius: var(--radius);
+}
+.card { padding: 22px; }
+
+/* Dark feature panel, used once per screen for the live part. */
+.card.night {
+  background: var(--night);
+  color: var(--night-text);
+  border-color: rgb(255 255 255 / 0.06);
+  box-shadow: 0 20px 40px -18px rgb(0 0 0 / 0.55);
+  position: relative;
+  overflow: hidden;
+  --text: var(--night-text);
+  --text-muted: var(--night-muted);
+  --border: var(--night-line);
+  --surface: rgb(255 255 255 / 0.08);
+  --surface-2: rgb(255 255 255 / 0.06);
+}
+.card.night::after {
+  /* soft ring glow, top right */
+  content: "";
+  position: absolute;
+  width: 320px; height: 320px; right: -110px; top: -140px;
+  border-radius: 50%;
+  border: 40px solid rgb(255 255 255 / 0.035);
+  pointer-events: none;
+}
 
 button {
   font: inherit;
-  border: 1px solid var(--border);
-  background: var(--surface);
+  font-weight: 500;
+  border: 1px solid var(--glass-border);
+  background: var(--glass-strong);
   color: var(--text);
-  padding: 7px 14px;
-  border-radius: var(--radius-sm);
+  padding: 8px 16px;
+  border-radius: 999px;
   cursor: pointer;
+  transition: background 0.15s, box-shadow 0.15s, transform 0.05s;
+  box-shadow: 0 1px 2px rgb(40 30 20 / 0.06);
 }
-button:hover:not(:disabled) { background: var(--surface-2); }
-button:disabled { opacity: 0.5; cursor: default; }
-button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-button.primary:hover:not(:disabled) { filter: brightness(1.08); background: var(--accent); }
+button:hover:not(:disabled) { background: var(--surface); box-shadow: 0 2px 8px rgb(40 30 20 / 0.1); }
+button:active:not(:disabled) { transform: translateY(1px); }
+button:disabled { opacity: 0.45; cursor: default; }
+button.primary { background: var(--ink); border-color: var(--ink); color: var(--ink-text); }
+button.primary:hover:not(:disabled) { background: var(--ink); filter: brightness(1.25); }
+.card.night button { background: rgb(255 255 255 / 0.1); border-color: rgb(255 255 255 / 0.12); color: var(--night-text); box-shadow: none; }
+.card.night button:hover:not(:disabled) { background: rgb(255 255 255 / 0.16); }
 
-input {
+input, select {
   font: inherit;
   color: var(--text);
-  background: var(--surface);
-  border: 1px solid var(--border);
+  background: var(--glass-strong);
+  border: 1px solid var(--glass-border);
   border-radius: var(--radius-sm);
-  padding: 7px 10px;
+  padding: 7px 12px;
   outline: none;
+  box-shadow: inset 0 1px 2px rgb(40 30 20 / 0.05);
+  transition: border-color 0.15s, box-shadow 0.15s;
 }
-input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+input::placeholder { color: var(--text-muted); opacity: 0.8; }
+input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
 
-.card {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow);
-  padding: 20px;
+/* Round icon chip, as in stat tiles and list rows. */
+.chip-icon {
+  flex: none;
+  display: grid; place-items: center;
+  width: 38px; height: 38px; border-radius: 50%;
+  background: var(--glass-strong);
+  border: 1px solid var(--glass-border);
+  color: var(--accent);
+  font-weight: 600; font-size: 12px; letter-spacing: 0.02em;
 }
+.chip-icon svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 
 .muted { color: var(--text-muted); }
 .mono { font-family: var(--mono); font-size: 12.5px; }
