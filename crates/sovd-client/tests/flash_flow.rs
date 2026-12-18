@@ -58,7 +58,15 @@ async fn upload(
 
 async fn register(State(s): State<S>, Json(m): Json<Value>) -> (StatusCode, Json<Value>) {
     let id = m["id"].as_str().unwrap().to_owned();
-    s.lock().unwrap().manifests.insert(id.clone(), m);
+    let mut st = s.lock().unwrap();
+    // Like OpenSOVD: an id can only be registered once.
+    if st.manifests.contains_key(&id) {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({"error_code": "update-already-exists", "message": "exists"})),
+        );
+    }
+    st.manifests.insert(id.clone(), m);
     (StatusCode::CREATED, Json(json!({ "id": id })))
 }
 
@@ -290,4 +298,42 @@ mod tempfile_path {
             let _ = std::fs::remove_file(&self.0);
         }
     }
+}
+
+#[tokio::test]
+async fn same_file_twice_gets_a_fresh_id_without_explicit_id() {
+    let (base, state) = serve(Mock::default()).await;
+    let client = SovdClient::builder().base_url(base).build().unwrap();
+    let pkg = package(b"fw");
+    let mut p = plan(pkg.path(), FlashMode::Stepwise);
+    p.update_id = None;
+    let (_, sink) = collector();
+    let a = run_flash(&client, &p, CancellationToken::new(), Arc::clone(&sink))
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    let b = run_flash(&client, &p, CancellationToken::new(), sink)
+        .await
+        .unwrap();
+    assert_ne!(a, b);
+    assert_eq!(state.lock().unwrap().manifests.len(), 2);
+}
+
+#[tokio::test]
+async fn reusing_an_explicit_id_reports_a_clear_error() {
+    let (base, _) = serve(Mock::default()).await;
+    let client = SovdClient::builder().base_url(base).build().unwrap();
+    let pkg = package(b"fw");
+    let p = plan(pkg.path(), FlashMode::Stepwise);
+    let (_, sink) = collector();
+    run_flash(&client, &p, CancellationToken::new(), Arc::clone(&sink))
+        .await
+        .unwrap();
+    let err = run_flash(&client, &p, CancellationToken::new(), sink)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, sovd_client::flash::FlashError::UpdateExists(ref id) if id == "firmware-v1"),
+        "{err}"
+    );
 }

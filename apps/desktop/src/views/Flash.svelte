@@ -177,7 +177,7 @@
         </label>
         <label class="field grow">
           <span class="label">Update id</span>
-          <input placeholder="file name" bind:value={updateId} disabled={running} />
+          <input placeholder="automatic: file name + time" bind:value={updateId} disabled={running} />
         </label>
       </div>
     {/if}
