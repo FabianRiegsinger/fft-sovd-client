@@ -42,7 +42,8 @@ pub struct FlashPlan {
     /// Bulk-data category to upload into. OpenSOVD's example uses `updates`.
     #[serde(default = "default_category")]
     pub category: String,
-    /// Id for the bulk-data file and the update package. Defaults to the file name.
+    /// Id for the bulk-data file and the update package. Defaults to the file
+    /// name plus a time stamp, so flashing the same file again gets a new id.
     #[serde(default)]
     pub update_id: Option<String>,
     /// Display name for the update. Defaults to the id.
@@ -117,6 +118,8 @@ pub enum FlashError {
     PhaseFailed { phase: UpdatePhase, message: String },
     #[error("the {phase:?} phase did not finish within {secs} s")]
     Timeout { phase: UpdatePhase, secs: u64 },
+    #[error("an update with id {0:?} is already registered on the server; use another update id")]
+    UpdateExists(String),
     #[error("cancelled; the server may still be running the update")]
     Cancelled,
     #[error("could not read the package: {0}")]
@@ -217,7 +220,10 @@ async fn run_inner(
         .and_then(|n| n.to_str())
         .unwrap_or("package.bin")
         .to_owned();
-    let id = plan.update_id.clone().unwrap_or_else(|| file_name.clone());
+    let id = plan
+        .update_id
+        .clone()
+        .unwrap_or_else(|| unique_id(&file_name));
 
     // 1. Hash the package for the manifest's file_signature.
     rep.emit(
@@ -298,9 +304,15 @@ async fn run_inner(
     let update_id = client
         .register_update(updates_entity.as_ref(), &manifest)
         .await
-        .map_err(|source| FlashError::Request {
-            stage: FlashStage::Registering,
-            source,
+        .map_err(|source| {
+            if source.status() == Some(reqwest::StatusCode::CONFLICT) {
+                FlashError::UpdateExists(id.clone())
+            } else {
+                FlashError::Request {
+                    stage: FlashStage::Registering,
+                    source,
+                }
+            }
         })?;
     rep.update_id = Some(update_id.clone());
     rep.emit(
@@ -465,6 +477,14 @@ fn state_label(phase: UpdatePhase, s: UpdateState) -> &'static str {
         (UpdatePhase::Execute, UpdateState::Completed) => "Flashing complete",
         (UpdatePhase::Execute, UpdateState::Failed) => "Flashing failed",
     }
+}
+
+/// `{file name}-{unix millis}`: unique per run, still recognisable on the server.
+fn unique_id(file_name: &str) -> String {
+    let millis = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis());
+    format!("{file_name}-{millis}")
 }
 
 fn check_cancel(cancel: &CancellationToken) -> Result<(), FlashError> {
