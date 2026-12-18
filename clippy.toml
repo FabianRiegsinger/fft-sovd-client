@@ -1,1 +1,4 @@
 doc-valid-idents = ["OpenSOVD", ".."]
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-indexing-slicing-in-tests = true
