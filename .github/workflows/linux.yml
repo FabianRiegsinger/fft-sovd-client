@@ -78,7 +78,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev \
             libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev \
-            patchelf file
+            patchelf file libfuse2
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -87,8 +87,11 @@ jobs:
       - run: npm ci
         working-directory: apps/desktop
       # Bundle targets come from src-tauri/tauri.linux.conf.json.
-      - run: npx tauri build
+      # linuxdeploy is itself an AppImage; extract-and-run avoids needing FUSE.
+      - run: npx tauri build --verbose
         working-directory: apps/desktop
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: 1
       - uses: actions/upload-artifact@v4
         with:
           name: fft-sovd-client-desktop-linux-x86_64

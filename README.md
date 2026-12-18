@@ -66,7 +66,7 @@ Install the Tauri system libraries once:
 
 ```sh
 sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev \
-  libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev patchelf file
+  libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev patchelf file libfuse2
 ```
 
 Then `cd apps/desktop && npm ci && npx tauri build` produces a `.deb` and an
