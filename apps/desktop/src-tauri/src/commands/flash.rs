@@ -1,0 +1,69 @@
+//! Flashing: start and cancel a run of [`sovd_client::flash::run_flash`].
+//! Progress goes to the frontend as `sovd://updates/progress` events, each
+//! carrying a [`FlashEvent`]. The last event of a run is always `completed`,
+//! `failed` or `cancelled`.
+
+use std::sync::Arc;
+
+use sovd_client::flash::{run_flash, FlashEvent, FlashPlan};
+use tauri::{AppHandle, Emitter, Manager, State};
+use tokio::sync::Mutex;
+use tokio_util::sync::CancellationToken;
+
+use crate::error::{CommandError, CommandResult};
+use crate::state::AppState;
+
+pub const FLASH_PROGRESS_EVENT: &str = "sovd://updates/progress";
+
+/// The running flash, if any. One at a time: SOVD servers reject a second
+/// active update anyway.
+#[derive(Default)]
+pub struct FlashState {
+    running: Mutex<Option<CancellationToken>>,
+}
+
+/// Starts flashing `plan` in the background and returns at once.
+#[tauri::command]
+pub async fn flash_start(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    flash: State<'_, FlashState>,
+    plan: FlashPlan,
+) -> CommandResult<()> {
+    let client = state.client().await?;
+
+    let cancel = {
+        let mut running = flash.running.lock().await;
+        if running.is_some() {
+            return Err(CommandError::Sovd("A flash is already running".into()));
+        }
+        let token = CancellationToken::new();
+        *running = Some(token.clone());
+        token
+    };
+
+    let emitter = app.clone();
+    let sink = Arc::new(move |event: FlashEvent| {
+        // Nothing to do if the window is gone.
+        let _ = emitter.emit(FLASH_PROGRESS_EVENT, event);
+    });
+
+    tauri::async_runtime::spawn(async move {
+        // run_flash reports its own outcome as the final event.
+        let _ = run_flash(&client, &plan, cancel, sink).await;
+        *app.state::<FlashState>().running.lock().await = None;
+    });
+    Ok(())
+}
+
+/// Stops polling the running flash. The server may still finish the update:
+/// SOVD has no call to abort one that is executing.
+#[tauri::command]
+pub async fn flash_cancel(flash: State<'_, FlashState>) -> CommandResult<()> {
+    // The entry stays until the run ends, so no second flash starts while
+    // this one winds down.
+    if let Some(token) = flash.running.lock().await.as_ref() {
+        token.cancel();
+    }
+    Ok(())
+}

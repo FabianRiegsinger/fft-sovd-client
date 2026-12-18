@@ -1,5 +1,6 @@
 // Typed wrappers around Tauri commands. Every backend call goes through here.
 import { invoke } from "@tauri-apps/api/core";
+import type { FlashPlan } from "./flash";
 
 export type CommandError =
   | { kind: "not_connected"; message?: undefined }
@@ -28,4 +29,8 @@ export const api = {
   disconnect: () => invoke<void>("disconnect"),
   connectionStatus: () => invoke<boolean>("connection_status"),
   listComponents: () => invoke<Component[]>("list_components"),
+  /** Starts flashing in the background; progress arrives as events (see flash.ts). */
+  flashStart: (plan: FlashPlan) => invoke<void>("flash_start", { plan }),
+  /** Stops following the running flash. The server may still finish it. */
+  flashCancel: () => invoke<void>("flash_cancel"),
 };

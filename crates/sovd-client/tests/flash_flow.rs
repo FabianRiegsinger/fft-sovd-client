@@ -1,0 +1,293 @@
+//! Drives `run_flash` against a small in-process server that mirrors the
+//! routes and answers of the Eclipse OpenSOVD reference server
+//! (`opensovd-core`: `routes/updates.rs`, `routes/bulk_data.rs`).
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    clippy::float_cmp,
+    clippy::await_holding_lock
+)]
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use axum::body::Bytes;
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::routing::{get, post, put};
+use axum::{Json, Router};
+use serde_json::{json, Value};
+use sovd_client::flash::{run_flash, FlashEvent, FlashMode, FlashPlan, FlashStage};
+use sovd_client::{EntityRef, SovdClient};
+use tokio_util::sync::CancellationToken;
+
+#[derive(Default)]
+struct Mock {
+    bulk: HashMap<String, Vec<u8>>,
+    manifests: HashMap<String, Value>,
+    /// Remaining status answers per update id; the last one repeats.
+    script: HashMap<String, Vec<Value>>,
+    fail_execute: bool,
+    hang: bool,
+}
+
+type S = Arc<Mutex<Mock>>;
+
+async fn upload(
+    State(s): State<S>,
+    Path((_app, cat)): Path<(String, String)>,
+    h: HeaderMap,
+    body: Bytes,
+) -> (StatusCode, Json<Value>) {
+    assert_eq!(h["content-type"], "application/octet-stream");
+    let cd = h["content-disposition"].to_str().unwrap();
+    let name = cd
+        .split("filename=\"")
+        .nth(1)
+        .unwrap()
+        .trim_end_matches('"')
+        .to_owned();
+    s.lock()
+        .unwrap()
+        .bulk
+        .insert(format!("{cat}/{name}"), body.to_vec());
+    (StatusCode::CREATED, Json(json!({ "id": name })))
+}
+
+async fn register(State(s): State<S>, Json(m): Json<Value>) -> (StatusCode, Json<Value>) {
+    let id = m["id"].as_str().unwrap().to_owned();
+    s.lock().unwrap().manifests.insert(id.clone(), m);
+    (StatusCode::CREATED, Json(json!({ "id": id })))
+}
+
+async fn list(State(s): State<S>) -> Json<Value> {
+    Json(json!({ "items": s.lock().unwrap().manifests.keys().cloned().collect::<Vec<_>>() }))
+}
+
+async fn phase(State(s): State<S>, Path((id, phase)): Path<(String, String)>) -> StatusCode {
+    let mut m = s.lock().unwrap();
+    if !m.manifests.contains_key(&id) {
+        return StatusCode::NOT_FOUND;
+    }
+    let script = match (phase.as_str(), m.fail_execute, m.hang) {
+        (_, _, true) => vec![json!({"phase":"prepare","status":"inProgress","progress":10})],
+        ("prepare", _, _) => vec![
+            json!({"phase":"prepare","status":"pending"}),
+            json!({"phase":"prepare","status":"inProgress","progress":50,"step":"verifying signature"}),
+            json!({"phase":"prepare","status":"completed","progress":100}),
+        ],
+        ("execute", false, _) => vec![
+            json!({"phase":"execute","status":"inProgress","progress":30,"step":"writing flash",
+                   "subprogress":[{"entity":"ecu1","status":"inProgress","progress":30}]}),
+            json!({"phase":"execute","status":"completed","progress":100,"schema":{}}),
+        ],
+        ("execute", true, _) => vec![json!({"phase":"execute","status":"failed",
+            "error":{"error_code":"vendor-specific","message":"ECU rejected block 7"}})],
+        _ => return StatusCode::BAD_REQUEST,
+    };
+    m.script.insert(id, script);
+    StatusCode::ACCEPTED
+}
+
+async fn status(State(s): State<S>, Path(id): Path<String>) -> Result<Json<Value>, StatusCode> {
+    let mut m = s.lock().unwrap();
+    let script = m.script.get_mut(&id).ok_or(StatusCode::NOT_FOUND)?;
+    let v = if script.len() > 1 {
+        script.remove(0)
+    } else {
+        script[0].clone()
+    };
+    Ok(Json(v))
+}
+
+async fn serve(mock: Mock) -> (String, S) {
+    let state: S = Arc::new(Mutex::new(mock));
+    let app = Router::new()
+        .route("/sovd/v1/apps/{app}/bulk-data/{cat}", post(upload))
+        .route("/sovd/v1/updates", get(list).post(register))
+        .route("/sovd/v1/updates/{id}/status", get(status))
+        .route("/sovd/v1/updates/{id}/{phase}", put(phase))
+        .with_state(Arc::clone(&state));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (format!("http://{addr}/sovd/v1"), state)
+}
+
+fn package(bytes: &[u8]) -> tempfile_path::TempFile {
+    tempfile_path::TempFile::new(bytes)
+}
+
+fn plan(pkg: &std::path::Path, mode: FlashMode) -> FlashPlan {
+    FlashPlan {
+        package: pkg.to_owned(),
+        upload_to: EntityRef::app("update-example"),
+        category: "updates".into(),
+        update_id: Some("firmware-v1".into()),
+        update_name: Some("Firmware v1".into()),
+        target_entity: "ecu1".into(),
+        updates_entity: None,
+        mode,
+        poll_interval_ms: 100,
+        phase_timeout_secs: Some(5),
+    }
+}
+
+fn collector() -> (Arc<Mutex<Vec<FlashEvent>>>, sovd_client::flash::EventSink) {
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let e2 = Arc::clone(&events);
+    (events, Arc::new(move |e| e2.lock().unwrap().push(e)))
+}
+
+#[tokio::test]
+async fn stepwise_flash_uploads_registers_and_completes() {
+    let (base, state) = serve(Mock::default()).await;
+    let client = SovdClient::builder().base_url(base).build().unwrap();
+    let data = vec![0xA5u8; 300_000];
+    let pkg = package(&data);
+    let (events, sink) = collector();
+
+    let id = run_flash(
+        &client,
+        &plan(pkg.path(), FlashMode::Stepwise),
+        CancellationToken::new(),
+        sink,
+    )
+    .await
+    .unwrap();
+    assert_eq!(id, "firmware-v1");
+
+    let m = state.lock().unwrap();
+    assert_eq!(m.bulk["updates/firmware-v1"], data);
+    let manifest = &m.manifests["firmware-v1"];
+    assert_eq!(manifest["size"], 300_000);
+    assert_eq!(
+        manifest["targets"][0]["file"],
+        "bulk-data://updates/firmware-v1"
+    );
+    assert_eq!(manifest["targets"][0]["entity"], "ecu1");
+    assert!(manifest["targets"][0]["file_signature"]
+        .as_str()
+        .unwrap()
+        .starts_with("sha256:"));
+    drop(m);
+
+    let ev = events.lock().unwrap();
+    let stages: Vec<_> = ev.iter().map(|e| e.stage).collect();
+    for s in [
+        FlashStage::Uploading,
+        FlashStage::Registering,
+        FlashStage::Preparing,
+        FlashStage::Executing,
+    ] {
+        assert!(stages.contains(&s), "missing {s:?} in {stages:?}");
+    }
+    assert_eq!(*stages.last().unwrap(), FlashStage::Completed);
+    let last_upload = ev
+        .iter()
+        .rev()
+        .find(|e| e.stage == FlashStage::Uploading)
+        .unwrap();
+    assert_eq!(last_upload.bytes_sent, Some(300_000));
+    assert!(ev
+        .iter()
+        .any(|e| e.message.as_deref() == Some("writing flash") && e.entities.len() == 1));
+    // The overall bar never goes backwards before the end.
+    let overall: Vec<f32> = ev.iter().map(|e| e.overall_percent).collect();
+    assert!(overall.windows(2).all(|w| w[1] >= w[0]), "{overall:?}");
+    assert_eq!(*overall.last().unwrap(), 100.0);
+
+    assert_eq!(
+        client.list_updates(None).await.unwrap(),
+        vec!["firmware-v1".to_string()]
+    );
+}
+
+#[tokio::test]
+async fn failed_execute_reports_server_message() {
+    let (base, _) = serve(Mock {
+        fail_execute: true,
+        ..Default::default()
+    })
+    .await;
+    let client = SovdClient::builder().base_url(base).build().unwrap();
+    let pkg = package(b"fw");
+    let (events, sink) = collector();
+
+    let err = run_flash(
+        &client,
+        &plan(pkg.path(), FlashMode::Stepwise),
+        CancellationToken::new(),
+        sink,
+    )
+    .await
+    .unwrap_err();
+    assert!(err.to_string().contains("ECU rejected block 7"), "{err}");
+    let last = events.lock().unwrap().last().cloned().unwrap();
+    assert_eq!(last.stage, FlashStage::Failed);
+    assert!(last.message.unwrap().contains("ECU rejected block 7"));
+}
+
+#[tokio::test]
+async fn cancel_stops_polling() {
+    let (base, _) = serve(Mock {
+        hang: true,
+        ..Default::default()
+    })
+    .await;
+    let client = SovdClient::builder().base_url(base).build().unwrap();
+    let pkg = package(b"fw");
+    let (events, sink) = collector();
+    let cancel = CancellationToken::new();
+    let c2 = cancel.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        c2.cancel();
+    });
+    let err = run_flash(
+        &client,
+        &plan(pkg.path(), FlashMode::Stepwise),
+        cancel,
+        sink,
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(err, sovd_client::flash::FlashError::Cancelled));
+    assert_eq!(
+        events.lock().unwrap().last().unwrap().stage,
+        FlashStage::Cancelled
+    );
+}
+
+#[tokio::test]
+async fn http_errors_carry_the_sovd_error_body() {
+    let (base, _) = serve(Mock::default()).await;
+    let client = SovdClient::builder().base_url(base).build().unwrap();
+    let err = client.prepare_update(None, "nope").await.unwrap_err();
+    assert!(err.is_not_found(), "{err}");
+}
+
+/// Minimal temp file helper, to avoid another dependency.
+mod tempfile_path {
+    pub struct TempFile(std::path::PathBuf);
+    impl TempFile {
+        pub fn new(bytes: &[u8]) -> Self {
+            static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+            let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let p = std::env::temp_dir()
+                .join(format!("sovd-flash-test-{}-{n}.bin", std::process::id()));
+            std::fs::write(&p, bytes).unwrap();
+            Self(p)
+        }
+        pub fn path(&self) -> &std::path::Path {
+            &self.0
+        }
+    }
+    impl Drop for TempFile {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+}
