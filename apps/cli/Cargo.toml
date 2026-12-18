@@ -31,6 +31,5 @@ name = "fft-sovd-cli"
 maintainer = "Fabian Riegsinger"
 section = "utils"
 priority = "optional"
-depends = "$auto"
 extended-description = "Command line SOVD (ISO 17978) client. Talks to Eclipse OpenSOVD gateways and other SOVD servers without a desktop session."
 assets = [["target/release/fft-sovd", "usr/bin/", "755"]]
