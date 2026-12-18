@@ -5,7 +5,7 @@ resolver = "2"
 [workspace.package]
 edition = "2021"
 license = "MIT"
-repository = "https://github.com/FabianRiegsinger/sleak-sovd-client"
+repository = "https://github.com/FabianRiegsinger/fft-sovd-client"
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
