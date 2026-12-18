@@ -103,7 +103,7 @@ pub struct FlashArgs {
     /// Bulk-data category to upload into.
     #[arg(long, default_value = "updates")]
     pub category: String,
-    /// Update id. Defaults to the file name.
+    /// Update id. Defaults to the file name plus a timestamp, unique per run.
     #[arg(long)]
     pub id: Option<String>,
     /// Update display name. Defaults to the id.
