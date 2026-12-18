@@ -18,12 +18,16 @@ mod state;
 #[allow(clippy::expect_used)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .manage(state::AppState::default())
+        .manage(commands::flash::FlashState::default())
         .invoke_handler(tauri::generate_handler![
             commands::connection::connect,
             commands::connection::disconnect,
             commands::connection::connection_status,
             commands::entities::list_components,
+            commands::flash::flash_start,
+            commands::flash::flash_cancel,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Sleak");

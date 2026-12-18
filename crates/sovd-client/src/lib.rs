@@ -1,6 +1,6 @@
 //! Typed async client for the SOVD (ISO 17978-3) REST API, covering the read
-//! paths: version discovery, entities (components, apps, areas), data and
-//! faults.
+//! paths (version discovery, entities, data, faults) and software updates
+//! ([`updates`], with the end-to-end flow in [`flash`]).
 //!
 //! Wire types follow Eclipse OpenSOVD (`opensovd-models`), and the client is
 //! tested against the OpenSOVD gateway.
@@ -22,8 +22,10 @@
 mod client;
 mod entity;
 mod error;
+pub mod flash;
 pub mod models;
 mod query;
+pub mod updates;
 
 pub use client::{SovdClient, SovdClientBuilder};
 pub use entity::{EntityKind, EntityRef};

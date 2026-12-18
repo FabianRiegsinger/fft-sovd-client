@@ -421,6 +421,25 @@ impl SovdClient {
         serde_json::from_slice(&bytes).map_err(|source| Error::Decode { url, source })
     }
 
+    /// Sends a request whose success answer has no body worth reading
+    /// (`202 Accepted`, `204 No Content`), mapping error statuses to
+    /// [`Error::Status`].
+    pub(crate) async fn send_empty(&self, req: reqwest::RequestBuilder) -> Result<()> {
+        let resp = req.send().await.map_err(|e| self.transport(e))?;
+        let status = resp.status();
+        if status.is_success() {
+            return Ok(());
+        }
+        let bytes = resp.bytes().await.map_err(|e| self.transport(e))?;
+        let body = serde_json::from_slice::<GenericError>(&bytes)
+            .ok()
+            .map(Box::new);
+        let raw = body
+            .is_none()
+            .then(|| String::from_utf8_lossy(&bytes).into_owned());
+        Err(Error::Status { status, body, raw })
+    }
+
     async fn get<T: DeserializeOwned>(&self, url: &Url, query: &[(&str, &str)]) -> Result<T> {
         let mut req = self.request(reqwest::Method::GET, url.clone());
         if !query.is_empty() {
