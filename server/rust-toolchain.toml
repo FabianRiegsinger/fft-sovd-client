@@ -1,0 +1,5 @@
+# Eclipse OpenSOVD needs this toolchain (its own rust-toolchain.toml).
+# rustup installs it on first build.
+[toolchain]
+channel = "1.100.0"
+profile = "minimal"
