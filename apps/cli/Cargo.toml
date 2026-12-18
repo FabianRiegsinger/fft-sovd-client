@@ -1,0 +1,36 @@
+[package]
+name = "fft-sovd-cli"
+version = "0.1.0"
+description = "FFT SOVD client, command line edition (no GUI needed)"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[[bin]]
+name = "fft-sovd"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+sovd-client = { path = "../../crates/sovd-client" }
+clap = { version = "4", features = ["derive", "env"] }
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+wiremock = "0.6"
+
+# Debian package metadata for `cargo deb -p fft-sovd-cli`.
+[package.metadata.deb]
+name = "fft-sovd-cli"
+maintainer = "Fabian Riegsinger"
+section = "utils"
+priority = "optional"
+depends = "$auto"
+extended-description = "Command line SOVD (ISO 17978) client. Talks to Eclipse OpenSOVD gateways and other SOVD servers without a desktop session."
+assets = [["target/release/fft-sovd", "usr/bin/", "755"]]

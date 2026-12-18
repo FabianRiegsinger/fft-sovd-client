@@ -1,0 +1,117 @@
+//! End-to-end CLI runs against a stub SOVD server.
+
+#![allow(clippy::unwrap_used, clippy::indexing_slicing, clippy::similar_names)]
+
+use clap::Parser;
+use fft_sovd_cli::{run, Cli};
+use serde_json::json;
+use wiremock::matchers::{method, path, query_param};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+async fn server() -> MockServer {
+    let s = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/sovd/version-info"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "sovd_info": [{ "version": "1.1.0", "base_uri": format!("{}/sovd/v1", s.uri()) }]
+        })))
+        .mount(&s)
+        .await;
+    s
+}
+
+async fn fft_sovd(server: &MockServer, args: &[&str]) -> String {
+    let url = format!("{}/sovd", server.uri());
+    let mut argv = vec!["fft-sovd", "--url", url.as_str()];
+    argv.extend_from_slice(args);
+    let cli = Cli::try_parse_from(argv).unwrap();
+    let mut out = Vec::new();
+    run(&cli, &mut out).await.unwrap();
+    String::from_utf8(out).unwrap()
+}
+
+#[tokio::test]
+async fn lists_components_as_table_and_json() {
+    let s = server().await;
+    Mock::given(method("GET"))
+        .and(path("/sovd/v1/components"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "items": [
+            { "id": "hpc", "name": "High performance computer", "href": "x" },
+            { "id": "ecu1", "name": "Engine", "href": "y", "tags": ["powertrain"] }
+        ]})))
+        .mount(&s)
+        .await;
+
+    let table = fft_sovd(&s, &["list", "components"]).await;
+    assert_eq!(
+        table,
+        "ID    NAME                       TAGS\n\
+         hpc   High performance computer\n\
+         ecu1  Engine                     powertrain\n"
+    );
+
+    let out = fft_sovd(&s, &["list", "components", "--json"]).await;
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v[1]["id"], "ecu1");
+}
+
+#[tokio::test]
+async fn faults_list_passes_filters_to_the_server() {
+    let s = server().await;
+    Mock::given(method("GET"))
+        .and(path("/sovd/v1/components/hpc/subcomponents/ecu1/faults"))
+        .and(query_param("severity", "2"))
+        .and(query_param("status[state]", "active"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "items": [
+            { "code": "0x0A9B17", "display_code": "P0A9B", "fault_name": "Temp sensor", "severity": 1 }
+        ]})))
+        .expect(1)
+        .mount(&s)
+        .await;
+
+    let out = fft_sovd(
+        &s,
+        &[
+            "faults",
+            "list",
+            "components/hpc/ecu1",
+            "--severity",
+            "2",
+            "--status",
+            "state=active",
+        ],
+    )
+    .await;
+    assert!(out.contains("P0A9B  Temp sensor  1"), "{out}");
+}
+
+#[tokio::test]
+async fn data_read_prints_the_value() {
+    let s = server().await;
+    Mock::given(method("GET"))
+        .and(path("/sovd/v1/apps/diag/data/vin"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "id": "vin", "data": { "vin": "WDD123" } })),
+        )
+        .mount(&s)
+        .await;
+    let out = fft_sovd(&s, &["data", "read", "apps/diag", "vin"]).await;
+    assert_eq!(out, "{\n  \"vin\": \"WDD123\"\n}\n");
+}
+
+#[tokio::test]
+async fn server_errors_surface_as_errors() {
+    let s = server().await;
+    Mock::given(method("GET"))
+        .and(path("/sovd/v1/components/nope"))
+        .respond_with(ResponseTemplate::new(404).set_body_json(json!({
+            "error_code": "vendor-specific", "vendor_code": "entity-not-found", "message": "no such entity"
+        })))
+        .mount(&s)
+        .await;
+    let url = format!("{}/sovd", s.uri());
+    let cli = Cli::try_parse_from(["fft-sovd", "-u", &url, "entity", "components/nope"]).unwrap();
+    let err = run(&cli, &mut Vec::new()).await.unwrap_err();
+    assert!(err.to_string().contains("no such entity"), "{err}");
+}
