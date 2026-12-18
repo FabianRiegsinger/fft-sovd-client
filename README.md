@@ -42,24 +42,154 @@ checked indexing and arithmetic).
 `fft-sovd` uses the same client crate as the desktop app and runs on any
 machine without a desktop session, e.g. a test bench or CI runner.
 
+### Install
+
+- **Ubuntu / Debian:** download `fft-sovd-cli_*_amd64.deb` from a
+  [release](https://github.com/FabianRiegsinger/fft-sovd-client/releases) (or the
+  `fft-sovd-cli-linux-x86_64` artifact of a CI run) and
+  `sudo apt install ./fft-sovd-cli_*_amd64.deb`.
+- **Any x86_64 Linux:** unpack `fft-sovd-x86_64-linux.tar.gz`; it holds one
+  static binary with no library dependencies.
+- **From source (Linux, macOS):** `cargo install --path apps/cli`, or
+  `cargo build --release -p fft-sovd-cli` (binary at `target/release/fft-sovd`).
+
+### Connect
+
+| Option | Env | Default | |
+| --- | --- | --- | --- |
+| `-u`, `--url` | `FFT_SOVD_URL` | `http://localhost:7690/sovd` | Server root; the SOVD version is discovered from its version-info |
+| `--no-discover` | | off | Treat `--url` as the versioned base URI (e.g. `.../sovd/v1`) |
+| `--token` | `FFT_SOVD_TOKEN` | none | Bearer token sent with every request |
+| `--timeout` | | `30` | Request timeout in seconds |
+| `--json` | | off | Print JSON instead of tables |
+
+Options work before or after the command. No server at hand? Start the local
+test server with `server/start.sh` (see [server/README.md](server/README.md)).
+
+### Commands
+
+Entities are written as `kind/id[/sub...]`, with kind `components`, `apps`,
+`areas` or `functions` (short: `c`, `a`, `f`), e.g. `components/hpc/ecu1`.
+
+| Command | What it does |
+| --- | --- |
+| `fft-sovd info` | SOVD versions and top-level collections the server offers |
+| `fft-sovd list components\|apps\|areas [--tag T]` | List entities of one kind |
+| `fft-sovd entity ENTITY` | What one entity offers (data, faults, updates, ...) |
+| `fft-sovd children ENTITY [subcomponents\|hosts\|contains]` | Direct children of an entity |
+| `fft-sovd data list ENTITY [--category C] [--group G] [--tag T]` | Data resources (categories: `identData`, `currentData`, `storedData`, `sysInfo`, `x-...`) |
+| `fft-sovd data read ENTITY ID [--schema]` | Current value of one data resource, as JSON |
+| `fft-sovd faults list ENTITY [--severity N] [--scope S] [--status key=value]` | Faults (DTCs) |
+| `fft-sovd faults get ENTITY CODE` | One fault with its environment data |
+| `fft-sovd flash PACKAGE -t TARGET --upload-to ENTITY [...]` | Upload, register, prepare and execute an update |
+
+`fft-sovd --help` and `fft-sovd <command> --help` list every option.
+
+### Examples
+
 ```sh
-cargo run -p fft-sovd-cli -- --help
-cargo build --release -p fft-sovd-cli      # binary at target/release/fft-sovd
+export FFT_SOVD_URL=http://127.0.0.1:7690/sovd   # local test server
 
-fft-sovd -u http://localhost:7690/sovd info
+fft-sovd info
 fft-sovd list components
-fft-sovd entity components/hpc
-fft-sovd data list components/hpc --category identData
-fft-sovd data read components/hpc/ecu1 vin
-fft-sovd faults list components/hpc --status state=active --json
-
-# Flash: upload, register, prepare, execute, with progress lines (Ctrl-C stops waiting)
-fft-sovd flash ecu-fw.bin --target ecu \
-  --upload-to apps/ota_manager --updates-on apps/ota_manager
+fft-sovd entity components/bcm
+fft-sovd data list components/bcm --category identData
+fft-sovd data read components/bcm sw.version
+fft-sovd faults list components/bcm --status state=active --json
 ```
 
-`--url` and `--token` can also come from `FFT_SOVD_URL` and `FFT_SOVD_TOKEN`.
-`--json` prints machine-readable output for scripts.
+### Flash
+
+```sh
+head -c 500000 /dev/urandom > fw.bin
+fft-sovd flash fw.bin --target bcm --upload-to apps/update-example
+```
+
+| Flash option | Default | |
+| --- | --- | --- |
+| `-t`, `--target` | required | Component the package is flashed to |
+| `--upload-to` | required | Entity whose `bulk-data` receives the file |
+| `--category` | `updates` | Bulk-data category to upload into |
+| `--updates-on` | vehicle level | Entity that holds the `updates` collection; on the OpenSOVD gateway `--mock` use the same app as `--upload-to` (e.g. `apps/ota_manager`) |
+| `--id` / `--name` | unique id from the file name / the id | Update id and display name |
+| `--automated` | off | One `automated` call instead of `prepare` + `execute` |
+| `--poll-ms` | `1000` | Status poll interval |
+| `--phase-timeout` | none | Give up on a phase after this many seconds |
+
+Progress is printed as one line per stage change or 10 % step; with `--json`
+every progress event is one JSON object per line:
+
+```json
+{"stage":"executing","overallPercent":62.5,"stagePercent":40.0,"message":"Writing block 3/8","bytesSent":null,"bytesTotal":null,"entities":[{"entity":"bcm","status":"inProgress","progress":40}],"updateId":"fw.bin-1766093400000"}
+```
+
+`stage` is one of `hashing`, `uploading`, `registering`, `preparing`,
+`executing`, `completed`, `failed`, `cancelled`. Ctrl-C stops waiting; the
+server may still finish the update.
+
+### Exit codes and output
+
+- Exit code `0` on success, `1` on any error. Errors go to stderr as `error: ...`.
+- Tables go to stdout. With `--json`, stdout carries only JSON (pretty-printed
+  for queries, one object per line for `flash`), so it can be piped into `jq`
+  or parsed by another program.
+
+### Integrate the CLI into an existing application
+
+Copy this prompt into your coding assistant (Claude Code or similar), opened
+in the application you want to extend. Fill in the parts in `<...>`.
+
+````text
+Integrate the `fft-sovd` command line tool into this application so it can
+read diagnostics from and flash ECUs over SOVD (ISO 17978).
+
+About the tool:
+- `fft-sovd` is a standalone binary (Linux x86_64 static build, .deb, or built
+  from https://github.com/FabianRiegsinger/fft-sovd-client with
+  `cargo build --release -p fft-sovd-cli`). Do not reimplement SOVD; call the binary.
+- Server URL comes from `--url` or the env var FFT_SOVD_URL
+  (default http://localhost:7690/sovd); a bearer token from `--token` or
+  FFT_SOVD_TOKEN. Prefer the env vars so the token never shows in process lists.
+- Always pass `--json`. stdout is then pure JSON; errors go to stderr as
+  `error: ...`; exit code 0 means success, 1 means failure.
+- Entities are `kind/id[/sub...]`, kind = components | apps | areas | functions.
+- Commands:
+  - `fft-sovd info --json`
+  - `fft-sovd list components|apps|areas --json` -> array of {id, name, href, tags?}
+  - `fft-sovd entity <entity> --json` -> the entity's capabilities
+  - `fft-sovd data list <entity> [--category identData|currentData|storedData|sysInfo] --json`
+  - `fft-sovd data read <entity> <data-id> --json` -> {id, data, errors?}
+  - `fft-sovd faults list <entity> [--status state=active] --json`
+  - `fft-sovd faults get <entity> <code> --json`
+  - `fft-sovd flash <file> --target <component> --upload-to <entity>
+     [--updates-on <entity>] [--automated] [--phase-timeout <s>] --json`
+    streams one JSON object per line while it runs:
+    {stage, overallPercent, stagePercent, message, bytesSent, bytesTotal,
+     entities: [{entity, status: pending|inProgress|failed|completed, progress}],
+     updateId}
+    stage: hashing | uploading | registering | preparing | executing |
+    completed | failed | cancelled. Sending SIGINT stops waiting.
+- Run `fft-sovd --help` and `fft-sovd <command> --help` to confirm options
+  before relying on them.
+
+What I want:
+- <e.g. a "Diagnostics" service/module that lists components, reads data and faults>
+- <e.g. a "Flash ECU" action with a progress bar fed by the flash JSON lines>
+- Configuration: path to the fft-sovd binary, server URL and token, read from
+  <this app's config mechanism>.
+
+Requirements:
+- Wrap the CLI in one small adapter module (spawn process, pass args as an
+  array, never through a shell; parse JSON; map non-zero exit + stderr to a
+  typed error). The rest of the app talks only to that adapter.
+- Read the flash output line by line as it arrives and report progress;
+  support cancelling by sending SIGINT to the child process.
+- Apply a timeout to every call except flash.
+- Add tests for the adapter that use a fake `fft-sovd` script returning
+  canned JSON, so tests run without a SOVD server.
+- Follow this codebase's existing language, style, error handling and
+  dependency conventions. Explain where you put things when done.
+````
 
 ## Ubuntu 22.04 LTS and later
 
