@@ -1,4 +1,4 @@
-//! Tauri shell for the Sleak SOVD client.
+//! Tauri shell for fft-sovd-client.
 //!
 //! Conventions for adding features:
 //! - Commands live in `commands/<area>.rs`, are `async`, return
@@ -30,5 +30,5 @@ pub fn run() {
             commands::flash::flash_cancel,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running Sleak");
+        .expect("error while running fft-sovd-client");
 }

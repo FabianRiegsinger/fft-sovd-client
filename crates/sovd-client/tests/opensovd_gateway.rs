@@ -2,8 +2,8 @@
 //! entities. Start one, then run with the server root in `SOVD_TEST_ROOT`:
 //!
 //! ```sh
-//! docker build -t sleak/opensovd-gateway docker/opensovd-gateway
-//! docker run --rm -d -p 7690:7690 sleak/opensovd-gateway
+//! docker build -t fft-sovd-client/opensovd-gateway docker/opensovd-gateway
+//! docker run --rm -d -p 7690:7690 fft-sovd-client/opensovd-gateway
 //! SOVD_TEST_ROOT=http://127.0.0.1:7690/sovd cargo test -p sovd-client --test opensovd_gateway
 //! ```
 //!

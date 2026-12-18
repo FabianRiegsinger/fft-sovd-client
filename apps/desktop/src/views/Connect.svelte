@@ -28,7 +28,7 @@
 
 <header>
   <h1>Connection</h1>
-  <p class="muted">Point Sleak at a SOVD server or gateway (ISO 17978). It checks the address by reading <span class="mono">version-info</span>.</p>
+  <p class="muted">Point fft-sovd-client at a SOVD server or gateway (ISO 17978). It checks the address by reading <span class="mono">version-info</span>.</p>
 </header>
 
 <section class="card">

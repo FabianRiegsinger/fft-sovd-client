@@ -33,8 +33,8 @@ for fault in client.list_faults(&ecu, &FaultQuery::default().severity(2)).await?
 integration tests against the Eclipse OpenSOVD gateway with mock entities:
 
 ```sh
-docker build -t sleak/opensovd-gateway docker/opensovd-gateway
-docker run --rm -d -p 7690:7690 sleak/opensovd-gateway
+docker build -t fft-sovd-client/opensovd-gateway docker/opensovd-gateway
+docker run --rm -d -p 7690:7690 fft-sovd-client/opensovd-gateway
 SOVD_TEST_ROOT=http://127.0.0.1:7690/sovd cargo test -p sovd-client
 ```
 
