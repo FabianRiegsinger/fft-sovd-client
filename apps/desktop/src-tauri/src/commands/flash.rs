@@ -5,7 +5,8 @@
 
 use std::sync::Arc;
 
-use sovd_client::flash::{run_flash, FlashEvent, FlashPlan};
+use sovd_client::flash::{run_flash, software_version, FlashEvent, FlashPlan};
+use sovd_client::EntityRef;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
@@ -66,4 +67,15 @@ pub async fn flash_cancel(flash: State<'_, FlashState>) -> CommandResult<()> {
         token.cancel();
     }
     Ok(())
+}
+
+/// The software version a component reports (`sw.version`), or `None` if it
+/// does not expose one. Shown before and after flashing.
+#[tauri::command]
+pub async fn component_software_version(
+    state: State<'_, AppState>,
+    component: String,
+) -> CommandResult<Option<String>> {
+    let client = state.client().await?;
+    Ok(software_version(&client, &EntityRef::component(component)).await?)
 }

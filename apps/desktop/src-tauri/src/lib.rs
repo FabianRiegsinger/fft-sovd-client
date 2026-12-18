@@ -28,6 +28,7 @@ pub fn run() {
             commands::entities::list_components,
             commands::flash::flash_start,
             commands::flash::flash_cancel,
+            commands::flash::component_software_version,
         ])
         .run(tauri::generate_context!())
         .expect("error while running fft-sovd-client");

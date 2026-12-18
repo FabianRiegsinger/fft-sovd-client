@@ -482,6 +482,31 @@ fn state_label(phase: UpdatePhase, s: UpdateState) -> &'static str {
     }
 }
 
+/// Data id ECUs use for their installed software version (ISO 17978 `identData`).
+pub const SW_VERSION_DATA_ID: &str = "sw.version";
+
+/// Reads the software version an entity reports in its `sw.version` data
+/// resource. `None` if the entity has no such resource.
+///
+/// # Errors
+/// Request, status (other than 404) or decode errors.
+pub async fn software_version(
+    client: &SovdClient,
+    entity: &EntityRef,
+) -> crate::Result<Option<String>> {
+    match client.read_data(entity, SW_VERSION_DATA_ID).await {
+        Ok(v) => Ok(Some(version_text(&v.data))),
+        Err(e) if e.is_not_found() => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// `{"value": "4.2.0"}` and `"4.2.0"` both read as `4.2.0`; anything else as JSON.
+fn version_text(data: &serde_json::Value) -> String {
+    let v = data.get("value").unwrap_or(data);
+    v.as_str().map_or_else(|| v.to_string(), str::to_owned)
+}
+
 /// `{file name}-{unix millis}`: unique per run, still recognisable on the server.
 fn unique_id(file_name: &str) -> String {
     let millis = std::time::SystemTime::now()
@@ -525,6 +550,19 @@ async fn sha256_file(path: &std::path::Path) -> std::io::Result<(u64, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_text_accepts_wrapped_and_plain_values() {
+        assert_eq!(
+            version_text(&serde_json::json!({"value": "4.2.0"})),
+            "4.2.0"
+        );
+        assert_eq!(version_text(&serde_json::json!("1.0")), "1.0");
+        assert_eq!(
+            version_text(&serde_json::json!({"major": 1})),
+            r#"{"major":1}"#
+        );
+    }
 
     #[test]
     #[allow(clippy::float_cmp)]
