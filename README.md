@@ -28,11 +28,12 @@ flashable demo ECUs at `http://127.0.0.1:7690/sovd` ([details](server/README.md)
 ## Use the app
 
 1. **Connect.** Enter the server URL (or pick a saved server) and press **Connect**.
-2. **Inspect.** Pick a component on the left to see its software version, data
-   values, faults (with **Clear**) and operations.
-3. **Flash.** On the right, **Choose file…**, check the target ECU and press
-   **Start flashing**. The panel shows each stage and the software version
-   before and after.
+2. **Inspect.** Pick a component on the left. Its software version, data
+   values, operations and faults (with **Clear**) show in the narrow column on
+   the right.
+3. **Flash.** Flashing takes the middle of the window: **Choose file…**, check
+   the target ECU and press **Start flashing**. The large panel beside it shows
+   each stage, the software version before and after, and the verbose log.
 
 To flash several ECUs in one go, use **Add to batch** and **Run batch**; plans
 can be saved and reopened, and the CLI runs the same files.

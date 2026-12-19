@@ -395,18 +395,21 @@
 {/if}
 
 <style>
-  .stack { display: flex; flex-direction: column; gap: 12px; }
-  .card { padding: 18px 20px; }
-  .title { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
-  .title h1 { font-size: 22px; }
-  .title p { margin: 2px 0 0; }
-  .head-actions { display: flex; gap: 8px; }
-  .facts { display: flex; flex-wrap: wrap; gap: 8px 26px; margin-top: 14px; }
+  .stack { display: flex; flex-direction: column; gap: 10px; }
+  /* Lives in the narrow right-hand column, so everything is packed tight. */
+  .card { padding: 14px 16px; }
+  .card h2 { font-size: 15px; }
+  .title { display: flex; flex-direction: column; gap: 10px; }
+  .title h1 { font-size: 18px; }
+  .title p { margin: 2px 0 0; font-size: 12px; }
+  .head-actions { display: flex; gap: 6px; }
+  .head-actions button { flex: 1; height: 30px; padding: 0 10px; font-size: 12.5px; }
+  .facts { display: flex; flex-wrap: wrap; gap: 6px 20px; margin-top: 12px; }
   .facts > div { display: flex; flex-direction: column; }
   .k { font-size: 11px; color: var(--text-muted); }
   .v { font-weight: 600; font-size: 14px; }
   .v.bad { color: var(--danger); }
-  .offers { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 14px; }
+  .offers { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
   .tag {
     font-size: 11px; padding: 2px 8px; border-radius: 999px;
     background: var(--surface-2); border: 1px solid var(--glass-border); color: var(--text-muted);
@@ -419,7 +422,7 @@
   .rel .rk { color: var(--text-muted); font-size: 11px; }
   .rel .rn { font-weight: 600; }
   .rel .rt { font-size: 10.5px; color: var(--accent); }
-  .section-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }
+  .section-head { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; margin-bottom: 6px; }
   .small { font-size: 12.5px; margin: 0; }
   .live { display: inline-flex; align-items: center; gap: 4px; margin-left: 8px; font-size: 11.5px; cursor: pointer; }
   .live input { width: 13px; height: 13px; margin: 0; accent-color: var(--accent); }
@@ -430,23 +433,23 @@
   .clear-one { margin: 2px 0 6px; }
   .mini.clear-one { margin-left: 0; }
 
-  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
   tr.cat th {
     text-align: left; font-size: 11px; font-weight: 600; color: var(--accent);
-    text-transform: none; padding: 12px 0 4px;
+    text-transform: none; padding: 10px 0 3px;
   }
   tr.cat:first-child th { padding-top: 0; }
-  td { padding: 6px 0; border-top: 1px solid var(--border); vertical-align: top; }
-  td.name { width: 50%; padding-right: 12px; }
+  td { padding: 4px 0; border-top: 1px solid var(--border); vertical-align: top; }
+  td.name { width: 58%; padding-right: 10px; }
   td.name span { display: block; }
   td.name .mono { font-size: 11px; }
-  td.value { text-align: right; word-break: break-all; font-size: 12.5px; }
+  td.value { text-align: right; word-break: break-all; font-size: 12px; }
   td.value.err { color: var(--danger); }
 
   .faults { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
   .fault {
-    width: 100%; display: flex; align-items: center; gap: 10px; text-align: left;
-    border-radius: 12px; padding: 8px 12px; background: var(--surface-2); box-shadow: none;
+    width: 100%; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; text-align: left; height: auto;
+    border-radius: 12px; padding: 6px 10px; background: var(--surface-2); box-shadow: none;
   }
   .code { font-weight: 600; font-size: 12.5px; }
   .fname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

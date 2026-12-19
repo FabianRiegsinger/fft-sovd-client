@@ -261,14 +261,16 @@
 </div>
 
 <style>
-  .batch { display: flex; flex-direction: column; gap: 12px; padding: 18px 20px; }
+  .batch { display: flex; flex-direction: column; gap: 12px; padding: 16px 18px; }
   .head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-  .head h2 { margin: 0; }
+  .head h2 { margin: 0; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tools { flex: none; }
   .dirty { margin-left: 6px; }
-  .tools, .row-tools { display: flex; gap: 6px; }
+  .tools { display: flex; gap: 6px; }
+  .row-tools { display: flex; gap: 2px; flex: none; }
   .empty { margin: 0; font-size: 13px; }
   .steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-  .steps li { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 12px;
+  .steps li { display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 10px; border-radius: 12px;
     background: var(--surface-2); border: 1px solid transparent; }
   .steps li.running { border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
   .steps li.failed, .steps li.cancelled { border-color: color-mix(in srgb, var(--danger) 40%, transparent); }
@@ -289,7 +291,7 @@
   .expect input { padding: 2px 8px; font-size: 12px; width: 110px; }
   .mini-bar { height: 4px; border-radius: 2px; background: var(--surface); overflow: hidden; }
   .mini-bar > div { height: 100%; background: var(--accent); transition: width 0.3s; }
-  .icon { padding: 2px 7px; }
+  .icon { width: 26px; height: 26px; padding: 0; font-size: 12px; display: grid; place-items: center; }
   .summary { font-size: 13px; padding: 8px 12px; border-radius: 10px;
     background: color-mix(in srgb, var(--danger) 10%, transparent); }
   .summary.ok { background: color-mix(in srgb, var(--ok) 14%, transparent); }

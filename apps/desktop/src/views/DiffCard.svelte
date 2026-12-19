@@ -65,7 +65,7 @@
 </div>
 
 <style>
-  .diff { padding: 16px 20px; display: flex; flex-direction: column; gap: 10px; }
+  .diff { padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
   .head { display: flex; align-items: center; gap: 12px; }
   .head > div { flex: 1; min-width: 0; }
   h2 { margin: 0; }
@@ -74,7 +74,7 @@
   .count.none { background: color-mix(in srgb, var(--ok) 14%, transparent); color: var(--ok); }
   .mini.icon { width: 26px; height: 26px; padding: 0; font-size: 11px; }
   ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; }
-  li { display: grid; grid-template-columns: 16px minmax(120px, 34%) minmax(0, 1fr); gap: 8px; align-items: baseline; padding: 5px 10px; border-radius: 9px; background: var(--surface-2); font-size: 12.5px; }
+  li { display: grid; grid-template-columns: 16px minmax(90px, 38%) minmax(0, 1fr); gap: 8px; align-items: baseline; padding: 5px 10px; border-radius: 9px; background: var(--surface-2); font-size: 12.5px; }
   .sign { font-weight: 700; font-family: var(--mono); }
   .added .sign { color: var(--ok); }
   .removed .sign { color: var(--danger); }

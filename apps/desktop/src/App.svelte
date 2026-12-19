@@ -1,6 +1,7 @@
 <script lang="ts">
   // One window: server bar on top; when connected, components on the left,
-  // the selected component, app or area in the middle and flashing on the right.
+  // flashing in the wide middle and the selected component, app or area (data,
+  // operations, faults) packed into a narrower column on the right.
   import { api, errorText } from "./lib/api";
   import { connection, host, loadComponents, vehicle } from "./lib/connection.svelte";
   import ComponentList from "./views/ComponentList.svelte";
@@ -198,8 +199,8 @@
         reloadKey={vehicle.updatesRevision}
       />
     </aside>
-    <section class="col detail"><ComponentDetail /></section>
     <section class="col flash"><Flash /></section>
+    <section class="col detail"><ComponentDetail /></section>
   {:else}
     <section class="welcome">
       <form class="card" onsubmit={connect}>
@@ -256,7 +257,7 @@
   .shell {
     height: 100%;
     display: grid;
-    grid-template-columns: minmax(230px, 270px) minmax(380px, 1fr) minmax(360px, 440px);
+    grid-template-columns: minmax(250px, 270px) minmax(480px, 1fr) minmax(300px, 360px);
     grid-template-rows: auto minmax(0, 1fr);
     gap: 12px;
     padding: 12px;
@@ -319,10 +320,12 @@
   .hint { font-size: 12.5px; }
 
   @media (max-width: 1180px) {
-    .shell { grid-template-columns: minmax(220px, 250px) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; }
-    .flash { grid-column: 2; }
+    /* Two columns: flashing keeps a fixed tall slot, the details follow below it. */
+    .shell { grid-template-columns: minmax(220px, 250px) minmax(0, 1fr); grid-template-rows: auto minmax(620px, auto) auto; }
+    .list { grid-row: 2 / span 2; }
+    .detail { grid-column: 2; overflow: visible; }
     .shell { overflow: auto; }
-    .shell.with-activity { grid-template-rows: auto minmax(0, 1fr) auto 260px; }
+    .shell.with-activity { grid-template-rows: auto minmax(620px, auto) auto 260px; }
   }
   .stat-value.bad { color: var(--danger); }
   .stat-value .of { margin-left: 4px; font-weight: 500; font-size: 12px; color: var(--text-muted); }

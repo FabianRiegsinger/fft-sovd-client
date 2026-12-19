@@ -174,7 +174,7 @@
 </div>
 
 <style>
-  .card { padding: 18px 20px; display: flex; flex-direction: column; gap: 10px; }
+  .card { padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
   .section-head { display: flex; justify-content: space-between; align-items: center; }
   .count { font-weight: 500; font-size: 13px; margin-left: 4px; }
   .small { font-size: 12.5px; margin: 0; }
