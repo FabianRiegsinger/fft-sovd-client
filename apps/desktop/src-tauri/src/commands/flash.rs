@@ -44,7 +44,18 @@ pub async fn flash_start(
     };
 
     let emitter = app.clone();
+    let log = state.log();
+    log.log(
+        "usage",
+        &format!(
+            "flash {} -> {} ({:?})",
+            plan.package.display(),
+            plan.target_entity,
+            plan.mode
+        ),
+    );
     let sink = Arc::new(move |event: FlashEvent| {
+        log.flash_event(&event);
         // Nothing to do if the window is gone.
         let _ = emitter.emit(FLASH_PROGRESS_EVENT, event);
     });
@@ -76,6 +87,10 @@ pub async fn component_software_version(
     state: State<'_, AppState>,
     component: String,
 ) -> CommandResult<Option<String>> {
-    let client = state.client().await?;
-    Ok(software_version(&client, &EntityRef::component(component)).await?)
+    state
+        .track("sw-version", &format!("components/{component}"), async {
+            let client = state.client().await?;
+            Ok(software_version(&client, &EntityRef::component(&component)).await?)
+        })
+        .await
 }

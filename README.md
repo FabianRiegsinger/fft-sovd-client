@@ -9,6 +9,7 @@ and flashing, built in Rust with [Tauri 2](https://v2.tauri.app). It targets
 | Path | What it is |
 | --- | --- |
 | `crates/sovd-client` | Reusable SOVD HTTP client library (`sovd_client`) |
+| `crates/fft-core` | Shared by app and CLI: file locations and the activity log |
 | `apps/cli` | Standalone command line client `fft-sovd`, no GUI needed |
 | `apps/desktop/src-tauri` | Tauri backend (`fft-sovd-client-desktop`): commands that wrap the client |
 | `apps/desktop/src` | Frontend: Svelte 5 + TypeScript + Vite, no UI framework |
@@ -135,6 +136,27 @@ events with a `detail` field, whose other fields repeat the last progress.
 `stage` is one of `hashing`, `uploading`, `registering`, `preparing`,
 `executing`, `completed`, `failed`, `cancelled`. Ctrl-C stops waiting; the
 server may still finish the update.
+
+### Activity log (profiling)
+
+The desktop app writes everything it does to a plain text log: every
+connection and request with its duration and result, every flash step with the
+verbose details, and per flash run a profile line with the time spent in each
+stage and the upload throughput:
+
+```text
+2026-12-19T00:20:09.463Z app  [profile] fw.bin-1797639606450 completed after 3.012 s: hashing 1 ms, uploading 1 ms (300000 bytes, 300.00 MB/s), registering 2 ms, preparing 1.004 s, executing 2.004 s
+```
+
+| OS | File |
+| --- | --- |
+| macOS | `~/Library/Logs/dev.fft.sovd-client/fft-sovd-client.log` |
+| Linux | `~/.local/share/dev.fft.sovd-client/logs/fft-sovd-client.log` |
+| Windows | `%LOCALAPPDATA%\dev.fft.sovd-client\logs\fft-sovd-client.log` |
+
+The flash panel shows the file and opens its folder. The CLI logs the same way
+with `--log-file` (into the app's file) or `--log-file PATH`; lines are marked
+`app` or `cli`. Past 5 MB the file moves to `fft-sovd-client.log.1`.
 
 ### Exit codes and output
 

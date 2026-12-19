@@ -7,12 +7,20 @@ use sovd_client::{
 };
 use tauri::State;
 
+fn path(e: &EntityRef) -> String {
+    e.segments().join("/")
+}
+
 use crate::{error::CommandResult, state::AppState};
 
 /// `fft-sovd list components`
 #[tauri::command]
 pub async fn list_components(state: State<'_, AppState>) -> CommandResult<Vec<EntityReference>> {
-    Ok(state.client().await?.list_components().await?)
+    state
+        .track("list components", "", async {
+            Ok(state.client().await?.list_components().await?)
+        })
+        .await
 }
 
 /// `fft-sovd list components|apps|areas`
@@ -21,12 +29,16 @@ pub async fn list_entities(
     state: State<'_, AppState>,
     kind: EntityKind,
 ) -> CommandResult<Vec<EntityReference>> {
-    let client = state.client().await?;
-    Ok(match kind {
-        EntityKind::App => client.list_apps().await?,
-        EntityKind::Area => client.list_areas().await?,
-        _ => client.list_components().await?,
-    })
+    state
+        .track("list", kind.collection(), async {
+            let client = state.client().await?;
+            Ok(match kind {
+                EntityKind::App => client.list_apps().await?,
+                EntityKind::Area => client.list_areas().await?,
+                _ => client.list_components().await?,
+            })
+        })
+        .await
 }
 
 /// `fft-sovd entity ENTITY`
@@ -35,7 +47,11 @@ pub async fn entity_details(
     state: State<'_, AppState>,
     entity: EntityRef,
 ) -> CommandResult<EntityCapabilities> {
-    Ok(state.client().await?.entity(&entity).await?)
+    state
+        .track("entity", &path(&entity), async {
+            Ok(state.client().await?.entity(&entity).await?)
+        })
+        .await
 }
 
 /// `fft-sovd data list ENTITY`
@@ -44,11 +60,15 @@ pub async fn list_data(
     state: State<'_, AppState>,
     entity: EntityRef,
 ) -> CommandResult<Vec<DataMetadata>> {
-    Ok(state
-        .client()
-        .await?
-        .list_data(&entity, &DataQuery::default())
-        .await?)
+    state
+        .track("data list", &path(&entity), async {
+            Ok(state
+                .client()
+                .await?
+                .list_data(&entity, &DataQuery::default())
+                .await?)
+        })
+        .await
 }
 
 /// `fft-sovd data read ENTITY ID`
@@ -58,7 +78,11 @@ pub async fn read_data(
     entity: EntityRef,
     id: String,
 ) -> CommandResult<DataValue> {
-    Ok(state.client().await?.read_data(&entity, &id).await?)
+    state
+        .track("data read", &format!("{} {id}", path(&entity)), async {
+            Ok(state.client().await?.read_data(&entity, &id).await?)
+        })
+        .await
 }
 
 /// `fft-sovd faults list ENTITY`
@@ -67,11 +91,15 @@ pub async fn list_faults(
     state: State<'_, AppState>,
     entity: EntityRef,
 ) -> CommandResult<Vec<Fault>> {
-    Ok(state
-        .client()
-        .await?
-        .list_faults(&entity, &FaultQuery::default())
-        .await?)
+    state
+        .track("faults list", &path(&entity), async {
+            Ok(state
+                .client()
+                .await?
+                .list_faults(&entity, &FaultQuery::default())
+                .await?)
+        })
+        .await
 }
 
 /// `fft-sovd faults get ENTITY CODE`
@@ -81,5 +109,9 @@ pub async fn get_fault(
     entity: EntityRef,
     code: String,
 ) -> CommandResult<FaultDetail> {
-    Ok(state.client().await?.get_fault(&entity, &code).await?)
+    state
+        .track("faults get", &format!("{} {code}", path(&entity)), async {
+            Ok(state.client().await?.get_fault(&entity, &code).await?)
+        })
+        .await
 }
