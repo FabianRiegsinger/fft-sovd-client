@@ -46,7 +46,11 @@ pub async fn save_settings(state: State<'_, AppState>, settings: Settings) -> Co
 /// Puts every setting back to its default and returns them.
 #[tauri::command]
 pub async fn reset_settings(state: State<'_, AppState>) -> CommandResult<Settings> {
-    let defaults = Settings::default();
+    // Saved servers are data, not preferences: keep them.
+    let defaults = Settings {
+        servers: state.settings().servers,
+        ..Settings::default()
+    };
     save_settings(state, defaults.clone()).await?;
     Ok(defaults)
 }

@@ -4,6 +4,7 @@
   import { parseEntity, prefs, resetSettings, saveSettings, type Settings } from "../lib/settings.svelte";
 
   let draft = $state<Settings | null>(prefs.value ? structuredClone($state.snapshot(prefs.value)) : null);
+  if (draft) draft.servers ??= [];
   let error = $state<string | null>(null);
   let saving = $state(false);
   let showToken = $state(false);
@@ -27,6 +28,16 @@
     try {
       const s = $state.snapshot(draft) as Settings;
       s.connection.token = s.connection.token?.trim() ? s.connection.token.trim() : null;
+      // Blank fields fall back to the general settings.
+      s.servers = s.servers
+        .filter((p) => p.name.trim() && p.url.trim())
+        .map((p) => ({
+          name: p.name.trim(),
+          url: p.url.trim(),
+          token: p.token?.trim() || null,
+          uploadTo: p.uploadTo?.trim() || null,
+          updatesOn: p.updatesOn === undefined || p.updatesOn === null || p.updatesOn.trim() === "" ? null : p.updatesOn.trim(),
+        }));
       await saveSettings(s);
       close();
     } catch (err) {
@@ -84,6 +95,26 @@
             </label>
           </div>
           <small class="note">The token is stored in plain text in the settings file. Changes apply to the next connect.</small>
+        </section>
+
+        <section>
+          <h3>Saved servers</h3>
+          <small class="note">Shown on the connect screen; <code>fft-sovd --server NAME</code> uses the same list. Empty fields use the settings here.</small>
+          {#each draft.servers as p, i}
+            <div class="server">
+              <div class="row">
+                <label class="field small"><span>Name</span><input bind:value={p.name} spellcheck="false" /></label>
+                <label class="field grow"><span>URL</span><input bind:value={p.url} spellcheck="false" /></label>
+                <button type="button" class="mini rm" aria-label="Remove {p.name}" title="Remove" onclick={() => draft && draft.servers.splice(i, 1)}>✕</button>
+              </div>
+              <div class="row">
+                <label class="field grow"><span>Upload to</span><input bind:value={p.uploadTo} spellcheck="false" placeholder={draft.flash.uploadTo} /></label>
+                <label class="field grow"><span>Updates on</span><input bind:value={p.updatesOn} spellcheck="false" placeholder={draft.flash.updatesOn || "vehicle level"} /></label>
+                <label class="field grow"><span>Token</span><input type="password" bind:value={p.token} placeholder="general token" autocomplete="off" /></label>
+              </div>
+            </div>
+          {/each}
+          <div><button type="button" class="mini" onclick={() => draft && draft.servers.push({ name: `server ${draft.servers.length + 1}`, url: draft.connection.url })}>Add server</button></div>
         </section>
 
         <section>
@@ -199,4 +230,8 @@
   .segmented { display: flex; padding: 3px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--glass-border); max-width: 360px; }
   .segmented button { flex: 1; border: 0; height: 30px; padding: 0 12px; background: transparent; box-shadow: none; color: var(--text-muted); border-radius: 999px; }
   .segmented button.on { background: var(--glass-strong); color: var(--text); font-weight: 600; box-shadow: 0 2px 8px -2px rgb(60 40 20 / 0.2); }
+  .server { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: 12px; background: var(--surface-2); }
+  .server .rm { align-self: flex-end; width: 28px; padding: 0; }
+  .server .row { flex-wrap: nowrap; }
+  .server .grow { flex: 1 1 0; min-width: 0; }
 </style>

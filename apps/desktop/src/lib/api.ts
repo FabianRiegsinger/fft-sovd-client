@@ -181,7 +181,9 @@ export function refFromHref(href: string | undefined | null): EntityRef | null {
 
 export const api = {
   /** `fft-sovd info`. `url` is the server root or the versioned base URI. */
-  connect: (baseUrl: string) => invoke<ConnectionInfo>("connect", { baseUrl }),
+  /** `fft-sovd info [--server NAME]`: with a saved server's name, its token is used. */
+  connect: (baseUrl: string, server: string | null = null) =>
+    invoke<ConnectionInfo>("connect", { baseUrl, server }),
   disconnect: () => invoke<void>("disconnect"),
   connectionStatus: () => invoke<boolean>("connection_status"),
   /** `fft-sovd list components` */

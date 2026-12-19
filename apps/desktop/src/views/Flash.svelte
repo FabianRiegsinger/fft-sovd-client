@@ -2,7 +2,7 @@
   import { onDestroy, onMount } from "svelte";
   import { api, errorText } from "../lib/api";
   import { refreshSummary, vehicle } from "../lib/connection.svelte";
-  import { parseEntity, prefs } from "../lib/settings.svelte";
+  import { parseEntity, prefs, flashTargets } from "../lib/settings.svelte";
   import {
     formatBytes,
     isFinal,
@@ -33,8 +33,10 @@
     if (!f || running) return;
     mode = f.mode;
     category = f.category;
-    updatesOn = f.updatesOn;
-    const up = parseEntity(f.uploadTo);
+    // A saved server may bring its own targets.
+    const t = flashTargets();
+    updatesOn = t.updatesOn;
+    const up = parseEntity(t.uploadTo);
     if (up) {
       uploadKind = up.kind;
       uploadId = up.id;

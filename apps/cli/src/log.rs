@@ -24,7 +24,7 @@ fn log_path(cli: &Cli, settings: &Settings) -> Result<PathBuf, CliError> {
 }
 
 pub async fn run(cli: &Cli, cmd: &LogCmd, out: &mut impl Write) -> Result<(), CliError> {
-    let settings = cli.settings();
+    let settings = cli.settings()?;
     let path = log_path(cli, &settings)?;
     match cmd {
         LogCmd::Path => {
