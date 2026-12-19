@@ -101,6 +101,43 @@ async fn data_read_prints_the_value() {
 }
 
 #[tokio::test]
+async fn data_values_reads_every_value_into_one_table() {
+    let s = server().await;
+    Mock::given(method("GET"))
+        .and(path("/sovd/v1/components/bcm/data"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "items": [
+            { "id": "sw.version", "name": "Software Version", "category": "identData" },
+            { "id": "voltage", "name": "Supply Voltage", "category": "currentData" },
+        ]})))
+        .mount(&s)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/sovd/v1/components/bcm/data/sw.version"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "id": "sw.version", "data": { "value": "4.2.0" } })),
+        )
+        .mount(&s)
+        .await;
+    // voltage has no mock: the server answers 404 and the row shows the error.
+    let out = fft_sovd(&s, &["data", "values", "components/bcm"]).await;
+    let lines: Vec<&str> = out.lines().collect();
+    assert!(lines[0].starts_with("ID"), "{out}");
+    assert!(
+        lines[1].starts_with("sw.version") && lines[1].ends_with("4.2.0"),
+        "{out}"
+    );
+    assert!(
+        lines[2].starts_with("voltage") && lines[2].contains("error:"),
+        "{out}"
+    );
+    let json_out = fft_sovd(&s, &["data", "values", "components/bcm", "--json"]).await;
+    let v: serde_json::Value = serde_json::from_str(&json_out).unwrap();
+    assert_eq!(v[0]["value"]["value"], "4.2.0");
+    assert!(v[1]["error"].is_string());
+}
+
+#[tokio::test]
 async fn server_errors_surface_as_errors() {
     let s = server().await;
     Mock::given(method("GET"))

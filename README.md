@@ -84,6 +84,7 @@ Entities are written as `kind/id[/sub...]`, with kind `components`, `apps`,
 | `fft-sovd sw-version COMPONENT` | Installed software version (`sw.version`), e.g. `fft-sovd sw-version bcm` |
 | `fft-sovd data list ENTITY [--category C] [--group G] [--tag T]` | Data resources (categories: `identData`, `currentData`, `storedData`, `sysInfo`, `x-...`) |
 | `fft-sovd data read ENTITY ID [--schema]` | Current value of one data resource, as JSON |
+| `fft-sovd data values ENTITY [--category C] [--watch [SECS]]` | Every data value as one table (the app's data table); `--watch` re-reads every SECS (default 2) until Ctrl-C, like the app's Live switch |
 | `fft-sovd faults list ENTITY [--severity N] [--scope S] [--status key=value]` | Faults (DTCs) |
 | `fft-sovd faults get ENTITY CODE` | One fault with its environment data |
 | `fft-sovd flash PACKAGE -t TARGET [--upload-to ENTITY] [...]` | Upload, register, prepare and execute an update |
@@ -104,6 +105,7 @@ fft-sovd list components
 fft-sovd entity components/bcm
 fft-sovd data list components/bcm --category identData
 fft-sovd data read components/bcm sw.version
+fft-sovd data values components/ecu --watch
 fft-sovd faults list components/bcm --status state=active --json
 ```
 
@@ -225,6 +227,7 @@ About the tool:
   - `fft-sovd entity <entity> --json` -> the entity's capabilities
   - `fft-sovd data list <entity> [--category identData|currentData|storedData|sysInfo] --json`
   - `fft-sovd data read <entity> <data-id> --json` -> {id, data, errors?}
+  - `fft-sovd data values <entity> --json` -> [{id, name, category, value?, error?}] (with `--watch`: one compact array per line)
   - `fft-sovd faults list <entity> [--status state=active] --json`
   - `fft-sovd faults get <entity> <code> --json`
   - `fft-sovd flash <file> --target <component> --upload-to <entity>

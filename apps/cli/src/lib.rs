@@ -22,6 +22,7 @@ mod config;
 mod flash;
 mod table;
 mod updates;
+mod values;
 
 use table::Table;
 
@@ -392,6 +393,30 @@ pub enum DataCmd {
         #[arg(long)]
         tag: Vec<String>,
     },
+    /// Read every data value of an entity as one table; --watch repeats it.
+    #[command(
+        long_about = "Read every data value of an entity (or the ones that match --category, \
+--group and --tag) and print them as one table: id, name, category and value. Values are \
+read in parallel; one that fails shows its error instead of stopping the rest. --watch \
+re-reads them every few seconds until Ctrl-C, like the Live switch in the desktop app's \
+data table. With --json: one array per round (one line per round with --watch).",
+        after_help = "Examples:\n  fft-sovd data values components/ecu\n  fft-sovd data values apps/engine_control --category currentData --watch\n  fft-sovd data values components/bcm --watch 5 --json"
+    )]
+    Values {
+        entity: EntityArg,
+        /// identData, currentData, storedData, sysInfo or x-... (repeatable).
+        #[arg(long)]
+        category: Vec<String>,
+        /// Only resources in this group (repeatable).
+        #[arg(long)]
+        group: Vec<String>,
+        /// Only resources with this tag (repeatable).
+        #[arg(long)]
+        tag: Vec<String>,
+        /// Re-read every SECS seconds until Ctrl-C (default 2).
+        #[arg(long, value_name = "SECS", num_args = 0..=1, default_missing_value = "2")]
+        watch: Option<u64>,
+    },
     /// Read the current value of one data resource, printed as JSON.
     #[command(
         after_help = "Examples:\n  fft-sovd data read components/bcm sw.version\n  fft-sovd data read components/bcm voltage --schema --json"
@@ -620,6 +645,7 @@ impl Command {
             Self::Children { entity, .. } => ("children", path(&entity.0)),
             Self::SwVersion { entity } => ("sw-version", path(&entity.0)),
             Self::Data(DataCmd::List { entity, .. }) => ("data list", path(&entity.0)),
+            Self::Data(DataCmd::Values { entity, .. }) => ("data values", path(&entity.0)),
             Self::Data(DataCmd::Read { entity, id, .. }) => {
                 ("data read", format!("{} {id}", path(&entity.0)))
             }
@@ -778,16 +804,7 @@ async fn run_data(
             group,
             tag,
         } => {
-            let mut q = DataQuery::default();
-            for c in category {
-                q = q.category(parse_category(c));
-            }
-            for g in group {
-                q = q.group(g);
-            }
-            for t in tag {
-                q = q.tag(t);
-            }
+            let q = data_query(category, group, tag);
             let items = client.list_data(&entity.0, &q).await?;
             if json {
                 return emit_json(out, &items);
@@ -802,6 +819,16 @@ async fn run_data(
                 ]);
             }
             t.write(out)?;
+        }
+        DataCmd::Values {
+            entity,
+            category,
+            group,
+            tag,
+            watch,
+        } => {
+            let q = data_query(category, group, tag);
+            values::run(client, &entity.0, &q, *watch, json, out).await?;
         }
         DataCmd::Read { entity, id, schema } => {
             let v = if *schema {
@@ -823,6 +850,20 @@ async fn run_data(
         }
     }
     Ok(())
+}
+
+fn data_query(category: &[String], group: &[String], tag: &[String]) -> DataQuery {
+    let mut q = DataQuery::default();
+    for c in category {
+        q = q.category(parse_category(c));
+    }
+    for g in group {
+        q = q.group(g);
+    }
+    for t in tag {
+        q = q.tag(t);
+    }
+    q
 }
 
 async fn run_faults(

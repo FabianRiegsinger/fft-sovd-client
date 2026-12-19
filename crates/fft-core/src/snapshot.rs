@@ -50,29 +50,13 @@ pub async fn take(
     tool: &str,
 ) -> sovd_client::Result<Snapshot> {
     let capabilities = client.entity(entity).await?;
-    let data_list = if capabilities.data.is_some() {
-        client
-            .list_data(entity, &DataQuery::default())
+    let data = if capabilities.data.is_some() {
+        read_values(client, entity, &DataQuery::default())
             .await
             .unwrap_or_default()
     } else {
         Vec::new()
     };
-    let reads = data_list.into_iter().map(|meta| async move {
-        match client.read_data(entity, &meta.id).await {
-            Ok(v) => DataEntry {
-                meta,
-                value: Some(v.data),
-                error: None,
-            },
-            Err(e) => DataEntry {
-                meta,
-                value: None,
-                error: Some(e.to_string()),
-            },
-        }
-    });
-    let data = futures_util::future::join_all(reads).await;
     let faults = if capabilities.faults.is_some() {
         client
             .list_faults(entity, &FaultQuery::default())
@@ -95,6 +79,35 @@ pub async fn take(
         data,
         faults,
     })
+}
+
+/// Lists the data resources of `entity` that match `query` and reads every
+/// value, in parallel. A value that fails is recorded with its error.
+/// `fft-sovd data values` and the app's data table use this.
+///
+/// # Errors
+/// The data resources cannot be listed.
+pub async fn read_values(
+    client: &SovdClient,
+    entity: &EntityRef,
+    query: &DataQuery,
+) -> sovd_client::Result<Vec<DataEntry>> {
+    let list = client.list_data(entity, query).await?;
+    let reads = list.into_iter().map(|meta| async move {
+        match client.read_data(entity, &meta.id).await {
+            Ok(v) => DataEntry {
+                meta,
+                value: Some(v.data),
+                error: None,
+            },
+            Err(e) => DataEntry {
+                meta,
+                value: None,
+                error: Some(e.to_string()),
+            },
+        }
+    });
+    Ok(futures_util::future::join_all(reads).await)
 }
 
 /// `bcm-2026-12-19T001203Z.json`: a file name for a snapshot.
