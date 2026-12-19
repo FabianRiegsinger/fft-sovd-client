@@ -63,11 +63,10 @@ pub async fn run(
                 let d = u.detail.as_ref();
                 t.row([
                     u.id.clone(),
-                    d.map(|d| d.update_name.clone()).unwrap_or_default(),
+                    d.map_or_else(String::new, |d| d.update_name.clone()),
                     d.map_or_else(String::new, |d| d.size.to_string()),
                     d.and_then(|d| d.updated_components.as_ref())
-                        .map(|c| c.join(","))
-                        .unwrap_or_default(),
+                        .map_or_else(String::new, |c| c.join(",")),
                     status_text(u),
                 ]);
             }
