@@ -7,9 +7,10 @@
   import ComponentDetail from "./views/ComponentDetail.svelte";
   import Flash from "./views/Flash.svelte";
   import SettingsSheet from "./views/Settings.svelte";
+  import Updates from "./views/Updates.svelte";
   import { listen } from "@tauri-apps/api/event";
   import { onMount } from "svelte";
-  import { loadSettings, prefs } from "./lib/settings.svelte";
+  import { loadSettings, parseEntity, prefs } from "./lib/settings.svelte";
 
   let url = $state("http://127.0.0.1:7690/sovd");
 
@@ -139,7 +140,13 @@
   </header>
 
   {#if connected}
-    <aside class="col list"><ComponentList /></aside>
+    <aside class="col list">
+      <div class="grow"><ComponentList /></div>
+      <Updates
+        on={prefs.value?.flash.updatesOn.trim() ? parseEntity(prefs.value.flash.updatesOn) : null}
+        reloadKey={vehicle.updatesRevision}
+      />
+    </aside>
     <section class="col detail"><ComponentDetail /></section>
     <section class="col flash"><Flash /></section>
   {:else}
@@ -213,6 +220,8 @@
   .gear svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 
   .col { min-height: 0; min-width: 0; overflow: auto; }
+  .list { display: flex; flex-direction: column; gap: 12px; overflow: hidden; }
+  .list .grow { flex: 1; min-height: 160px; }
 
   .welcome { display: grid; place-items: center; }
   .welcome form { width: min(620px, 100%); display: flex; flex-direction: column; gap: 12px; }

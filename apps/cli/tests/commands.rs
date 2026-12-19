@@ -176,3 +176,43 @@ async fn config_set_get_show_use_the_settings_file() {
     std::env::remove_var("FFT_SOVD_CONFIG");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[tokio::test]
+async fn updates_list_and_prune() {
+    let s = server().await;
+    Mock::given(method("GET"))
+        .and(path("/sovd/v1/updates"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "items": ["a", "b"] })))
+        .mount(&s)
+        .await;
+    for (id, status) in [("a", "completed"), ("b", "inProgress")] {
+        Mock::given(method("GET"))
+            .and(path(format!("/sovd/v1/updates/{id}")))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({ "id": id, "update_name": "fw.bin", "size": 10 })),
+            )
+            .mount(&s)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(format!("/sovd/v1/updates/{id}/status")))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({ "phase": "execute", "status": status, "progress": 40 })),
+            )
+            .mount(&s)
+            .await;
+    }
+    Mock::given(method("DELETE"))
+        .and(path("/sovd/v1/updates/a"))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&s)
+        .await;
+
+    let list = fft_sovd(&s, &["--no-config", "updates", "list"]).await;
+    assert!(list.contains("execute completed"), "{list}");
+    assert!(list.contains("execute inProgress 40%"), "{list}");
+    let pruned = fft_sovd(&s, &["--no-config", "updates", "prune"]).await;
+    assert_eq!(pruned, "Deleted 1 finished update, 1 left\n");
+}

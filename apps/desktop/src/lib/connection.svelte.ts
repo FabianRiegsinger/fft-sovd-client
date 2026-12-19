@@ -18,7 +18,9 @@ export const vehicle = $state<{
   selected: string | null;
   /** Bumped when the selected component changed on the server (e.g. flashed). */
   revision: number;
-}>({ components: [], loading: false, error: null, selected: null, revision: 0 });
+  /** Bumped when the server's updates collection changed (a flash ended). */
+  updatesRevision: number;
+}>({ components: [], loading: false, error: null, selected: null, revision: 0, updatesRevision: 0 });
 
 /** Loads the components, then each one's software version and fault count. */
 export async function loadComponents() {

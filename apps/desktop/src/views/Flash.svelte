@@ -145,6 +145,7 @@
       if (isFinal(e.stage)) {
         cancelling = false;
         readVersionAfter();
+        vehicle.updatesRevision++;
         if (flashed) {
           const t = flashed.target;
           refreshSummary(t);
