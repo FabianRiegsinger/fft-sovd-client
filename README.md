@@ -48,8 +48,11 @@ machine without a desktop session, e.g. a test bench or CI runner.
   [release](https://github.com/FabianRiegsinger/fft-sovd-client/releases) (or the
   `fft-sovd-cli-linux-x86_64` artifact of a CI run) and
   `sudo apt install ./fft-sovd-cli_*_amd64.deb`.
-- **Any x86_64 Linux:** unpack `fft-sovd-x86_64-linux.tar.gz`; it holds one
-  static binary with no library dependencies.
+- **Any x86_64 Linux:** unpack `fft-sovd-<version>-x86_64-linux.tar.gz`; it
+  holds one static binary with no library dependencies.
+- **macOS:** unpack `fft-sovd-<version>-universal-macos.tar.gz` (Apple silicon
+  and Intel) and move `fft-sovd` onto your `PATH`; it is unsigned, so run
+  `xattr -d com.apple.quarantine fft-sovd` once.
 - **From source (Linux, macOS):** `cargo install --path apps/cli`, or
   `cargo build --release -p fft-sovd-cli` (binary at `target/release/fft-sovd`).
 
@@ -212,10 +215,23 @@ cargo build --release -p fft-sovd-cli --target x86_64-unknown-linux-musl
 cargo install cargo-deb && cargo deb -p fft-sovd-cli --target x86_64-unknown-linux-musl --no-build
 ```
 
-CI (`.github/workflows/linux.yml`) builds everything on Ubuntu 22.04, so the
-packages use glibc 2.35 and install on 22.04, 24.04 and later. Each run uploads
-the CLI tarball and `.deb`, plus the desktop `.deb` and AppImage, as workflow
-artifacts; pushing a `v*` tag attaches them to a GitHub release.
+CI (`.github/workflows/ci.yml`) builds the Linux packages on Ubuntu 22.04, so
+they use glibc 2.35 and install on 22.04, 24.04 and later, and builds universal
+(Apple silicon + Intel), unsigned macOS bundles on `macos-14`. Each run uploads
+the CLI tarballs and `.deb`, the desktop `.deb`, AppImage, `.dmg` and zipped
+`.app` as workflow artifacts.
+
+### Releases
+
+Every successful build of `main` publishes a GitHub release with all of those
+files plus `SHA256SUMS.txt`:
+
+- If no release exists yet for the app version (`version` in
+  `apps/desktop/src-tauri/tauri.conf.json`, which must match both
+  `Cargo.toml` files), CI creates release `v<version>` and marks it Latest. To
+  ship a new version, bump the three version fields and merge to `main`.
+- Otherwise CI replaces the `edge` pre-release with the newest build of `main`.
+- Pushing a `v*` tag that matches the app version also creates that release.
 
 ## Conventions
 
