@@ -24,6 +24,7 @@ opensovd-mocks = { git = "https://github.com/eclipse-opensovd/opensovd-core", re
 opensovd-extra = { git = "https://github.com/eclipse-opensovd/opensovd-core", rev = "07152d027465918f88df97810815b0f79cf6f1d1", features = ["trace"] }
 
 async-trait = "0.1"
+axum = "0.8"
 clap = { version = "4", features = ["derive", "env"] }
 futures = "0.3"
 schemars = "1"

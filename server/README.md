@@ -16,7 +16,7 @@ server/start.sh
 
 The first run downloads the pinned Rust toolchain (1.100.0) and builds the
 server, which takes a few minutes. Then it listens on
-`http://127.0.0.1:7690/sovd`. Enter that URL in the app's Connect screen.
+`http://127.0.0.1:7690/sovd`. Enter that URL in the app when it asks for a server (it is also the default).
 Stop it with Ctrl+C.
 
 Options (also settable as environment variables):
@@ -45,6 +45,27 @@ command line tools (`xcode-select --install`).
 `ecu`, `gateway`, the apps `engine_control`, `diagnostics`, `ota_manager` and
 the areas come unchanged from OpenSOVD's mock topology. `bcm` and `tcu` are
 added here, in the new area `body` and the existing `network`.
+
+## Clearing faults and operations
+
+OpenSOVD does not serve these yet (it answers 501 for fault deletion and 404
+for operations), so the test server adds them for `bcm` and `tcu` only
+(`src/extras.rs`):
+
+- `DELETE /components/{bcm|tcu}/faults` clears all faults,
+  `DELETE .../faults/{code}` one. Cleared faults stay gone until the
+  `restoreDemoFaults` operation or a restart.
+- `GET .../operations` lists three operations; the entity response links them.
+  - `selfTest`: asynchronous. `POST .../operations/selfTest/executions` answers
+    `202` with `{id, status: "running"}` and a `Location`; poll
+    `GET .../executions/{id}` until `completed` (or `failed` with
+    `{"parameters": {"fail": true}}`). `DELETE .../executions/{id}` stops it.
+  - `ecuReset`: synchronous, `{"parameters": {"resetType": "soft"|"hard"}}`;
+    answers `200` with the result. Any other type answers `400`.
+  - `restoreDemoFaults`: synchronous, brings cleared faults back.
+
+The request and response shapes follow ISO 17978 as far as known; they are a
+best guess, not taken from OpenSOVD.
 
 ## Flashing
 

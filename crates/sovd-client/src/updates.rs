@@ -70,6 +70,25 @@ pub struct UpdateTarget {
 }
 
 /// Details of a registered update package (`GET /updates/{id}`).
+/// One registered update, as [`SovdClient::update_summaries`] returns it.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct UpdateSummary {
+    pub id: String,
+    pub detail: Option<UpdateDetail>,
+    pub status: Option<UpdateStatus>,
+}
+
+impl UpdateSummary {
+    /// Completed or failed: nothing will happen to it any more.
+    #[must_use]
+    pub fn is_finished(&self) -> bool {
+        self.status.as_ref().is_some_and(|s| {
+            matches!(s.status, UpdateState::Completed | UpdateState::Failed)
+                && (s.phase == UpdatePhase::Execute || s.status == UpdateState::Failed)
+        })
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct UpdateDetail {
     #[serde(default)]
@@ -293,6 +312,28 @@ impl SovdClient {
     ) -> Result<UpdateStatus> {
         let url = self.updates_url(entity, &[id, "status"])?;
         self.send_json(self.request(Method::GET, url)).await
+    }
+
+    /// Every registered update with its details and status, read in
+    /// parallel. Details or status that cannot be read are `None` (a status
+    /// is missing until a phase was started).
+    ///
+    /// # Errors
+    /// The list itself cannot be read.
+    pub async fn update_summaries(&self, entity: Option<&EntityRef>) -> Result<Vec<UpdateSummary>> {
+        let ids = self.list_updates(entity).await?;
+        let reads = ids.into_iter().map(|id| async move {
+            let (detail, status) = tokio::join!(
+                self.get_update(entity, &id),
+                self.update_status(entity, &id)
+            );
+            UpdateSummary {
+                id,
+                detail: detail.ok(),
+                status: status.ok(),
+            }
+        });
+        Ok(futures_util::future::join_all(reads).await)
     }
 
     /// Uploads bytes to `{entity}/bulk-data/{category}` under `filename`.

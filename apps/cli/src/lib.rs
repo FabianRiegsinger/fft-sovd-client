@@ -5,6 +5,11 @@
 //! default and JSON with `--json`, for scripts and CI.
 
 use std::io::Write;
+use std::path::PathBuf;
+use std::time::Instant;
+
+use fft_core::activity::ActivityLog;
+use fft_core::settings::Settings;
 use std::str::FromStr;
 use std::time::Duration;
 
@@ -13,24 +18,94 @@ use serde::Serialize;
 use sovd_client::models::DataCategory;
 use sovd_client::{DataQuery, EntityKind, EntityRef, FaultQuery, SovdClient};
 
+mod config;
 mod flash;
+mod operations;
+mod overview;
 mod table;
+mod updates;
+mod values;
 
 use table::Table;
 
 /// Default server root, where the OpenSOVD gateway listens out of the box.
 pub const DEFAULT_URL: &str = "http://localhost:7690/sovd";
 
-/// Command line SOVD (ISO 17978) client.
+const LONG_ABOUT: &str = "\
+fft-sovd talks to SOVD servers (Service-Oriented Vehicle Diagnostics, ISO 17978), \
+such as an Eclipse OpenSOVD gateway. It reads what a vehicle's ECUs offer \
+(components, apps, data, faults) and flashes software packages to them. It is the \
+command line edition of the fft-sovd-client desktop app and can do everything the \
+app does, without a desktop session.
+
+A typical session:
+  1. fft-sovd info                       check the server and its SOVD version
+  2. fft-sovd list components            find the ECU you want
+  3. fft-sovd entity components/bcm      see what it offers
+  4. fft-sovd sw-version bcm             read its installed software version
+  5. fft-sovd flash fw.bin -t bcm --upload-to apps/update-example
+
+ENTITY arguments are written kind/id[/sub...], with kind components, apps, areas \
+or functions (short: c, a, f), e.g. components/hpc/ecu1. Where only a component \
+makes sense, a bare id such as bcm is read as components/bcm.
+
+Connection options (--url, --token, --timeout, --json) work before or after the \
+command and can also be set through the environment.";
+
+const AFTER_HELP: &str = "\
+Environment:
+  FFT_SOVD_URL       server root, same as --url
+  FFT_SOVD_TOKEN     bearer token, same as --token
+  FFT_SOVD_LOG_FILE  log file, same as --log-file
+
+Log file: --log-file without a path appends to the desktop app's activity log
+(macOS ~/Library/Logs/dev.fft.sovd-client/fft-sovd-client.log, Linux
+~/.local/share/dev.fft.sovd-client/logs/fft-sovd-client.log).
+
+Exit status: 0 on success, 1 on any error (the message goes to stderr as \"error: ...\").
+With --json, stdout carries only JSON, so the output can be piped into jq.
+
+No server at hand? Start the local test server from the repository with server/start.sh \
+and use --url http://127.0.0.1:7690/sovd.";
+
+/// Command line SOVD (ISO 17978) client: read ECU data and faults, flash packages.
 #[derive(Debug, Parser)]
-#[command(name = "fft-sovd", version, about, long_about = None)]
+#[command(
+    name = "fft-sovd",
+    version,
+    about,
+    long_about = LONG_ABOUT,
+    after_help = AFTER_HELP,
+    propagate_version = true
+)]
 pub struct Cli {
     #[command(flatten)]
     pub conn: Connection,
 
+    /// Ignore the settings file; use only flags, environment and built-in defaults.
+    #[arg(long, global = true)]
+    pub no_config: bool,
+
     /// Print JSON instead of tables.
     #[arg(long, global = true)]
     pub json: bool,
+
+    /// Print more: for flash, every request, hash, status change and timing.
+    #[arg(long, short = 'v', global = true)]
+    pub verbose: bool,
+
+    /// Append what this run does (command, timing, result, every flash step
+    /// and a per-stage profile) to a log file. Without PATH: the desktop
+    /// app's log file, so both tools profile into one place.
+    #[arg(
+        long,
+        global = true,
+        env = "FFT_SOVD_LOG_FILE",
+        value_name = "PATH",
+        num_args = 0..=1,
+        default_missing_value = ""
+    )]
+    pub log_file: Option<PathBuf>,
 
     #[command(subcommand)]
     pub command: Command,
@@ -41,28 +116,80 @@ pub struct Cli {
 pub struct Connection {
     /// Server root (unversioned), e.g. `http://host:7690/sovd`. The SOVD
     /// version is picked from its version-info.
-    #[arg(long, short = 'u', env = "FFT_SOVD_URL", default_value = DEFAULT_URL, global = true)]
-    pub url: String,
+    /// Default: connection.url from the settings, else `http://localhost:7690/sovd`.
+    #[arg(long, short = 'u', env = "FFT_SOVD_URL", global = true)]
+    pub url: Option<String>,
 
     /// Treat --url as the versioned base URI (e.g. .../sovd/v1) and skip
     /// version discovery.
     #[arg(long, global = true)]
     pub no_discover: bool,
 
-    /// Bearer token sent with every request.
+    /// Bearer token sent with every request. [default: connection.token from the settings]
     #[arg(long, env = "FFT_SOVD_TOKEN", hide_env_values = true, global = true)]
     pub token: Option<String>,
 
-    /// Request timeout in seconds.
-    #[arg(long, default_value_t = 30, global = true)]
+    /// Request timeout in seconds. [default: connection.timeoutSecs from the settings, else 30]
+    #[arg(long, global = true)]
+    pub timeout: Option<u64>,
+}
+
+/// Connection values after applying the settings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Resolved {
+    pub url: String,
+    pub token: Option<String>,
     pub timeout: u64,
+}
+
+impl Connection {
+    /// Flags and environment win over the settings file.
+    #[must_use]
+    pub fn resolve(&self, settings: &Settings) -> Resolved {
+        let c = &settings.connection;
+        Resolved {
+            url: self
+                .url
+                .clone()
+                .or_else(|| (!c.url.is_empty()).then(|| c.url.clone()))
+                .unwrap_or_else(|| DEFAULT_URL.to_owned()),
+            token: self
+                .token
+                .clone()
+                .or_else(|| c.token.clone().filter(|t| !t.is_empty())),
+            timeout: self.timeout.unwrap_or(c.timeout_secs).max(1),
+        }
+    }
 }
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
-    /// Show the SOVD versions and resource collections the server offers.
+    /// Check the server: its SOVD versions and the collections it offers.
+    #[command(
+        long_about = "Check the server: read its version-info, pick the newest SOVD version and \
+list the top-level collections (components, apps, areas, updates, ...) it offers. \
+Run this first to confirm --url is right. The desktop app's Connection screen shows the same.",
+        after_help = "Example:\n  fft-sovd info --url http://127.0.0.1:7690/sovd"
+    )]
     Info,
-    /// List the entities of one kind.
+    /// Every component with its software version and fault count.
+    #[command(
+        visible_alias = "status",
+        long_about = "One table for the whole vehicle: every component with its installed \
+software (sw.version) and how many faults it stores, read in parallel. This is the desktop \
+app's component list. Use it before and after flashing, or to spot ECUs with faults. \
+With --json: [{id, name, swVersion, faults}]; faults is null when a component has no \
+faults resource, swVersion null when it reports none.",
+        after_help = "Examples:\n  fft-sovd overview\n  fft-sovd status --json"
+    )]
+    Overview,
+    /// List the entities of one kind (components, apps or areas).
+    #[command(
+        long_about = "List the entities of one kind. Components are usually ECUs, apps are \
+software running on them, areas group components (e.g. body, network). The ID column is \
+what other commands take, e.g. components/<ID>.",
+        after_help = "Examples:\n  fft-sovd list components\n  fft-sovd list apps --json\n  fft-sovd list components --tag powertrain"
+    )]
     List {
         #[arg(value_enum)]
         kind: Kind,
@@ -70,23 +197,120 @@ pub enum Command {
         #[arg(long)]
         tag: Vec<String>,
     },
-    /// Show what one entity offers. ENTITY is kind/id[/sub...], e.g.
-    /// components/hpc or components/hpc/ecu1.
+    /// Show what one entity offers (data, faults, updates, ...).
+    #[command(
+        long_about = "Show one entity: its name, variant and the resource collections it \
+offers, such as data, faults, bulk-data and updates. ENTITY is kind/id[/sub...].",
+        after_help = "Examples:\n  fft-sovd entity components/bcm\n  fft-sovd entity components/hpc/ecu1 --json"
+    )]
     Entity { entity: EntityArg },
     /// List direct children: subcomponents, hosted apps or contained entities.
+    #[command(
+        after_help = "Examples:\n  fft-sovd children components/hpc\n  fft-sovd children components/hpc hosts\n  fft-sovd children areas/body contains"
+    )]
     Children {
         entity: EntityArg,
+        /// subcomponents (of a component), hosts (apps on a component) or contains (entities in an area).
         #[arg(value_enum, default_value_t = Relation::Subcomponents)]
         relation: Relation,
     },
-    /// Read data resources.
+    /// Read the installed software version of a component (its sw.version data).
+    #[command(
+        name = "sw-version",
+        visible_alias = "version-of",
+        long_about = "Read the software version a component reports in its sw.version data \
+resource, the same value the desktop app shows next to the flash target and before and \
+after flashing. Prints \"unknown\" (or null with --json) if the component has none.",
+        after_help = "Examples:\n  fft-sovd sw-version bcm\n  fft-sovd sw-version components/tcu --json"
+    )]
+    SwVersion {
+        /// Component id (bcm) or entity path (components/bcm).
+        entity: ComponentArg,
+    },
+    /// Save everything about one entity (offers, software version, all data
+    /// values, all faults) as one JSON document.
+    #[command(
+        long_about = "Save everything about one entity as one JSON document: what it offers, its \
+software version, every data value (a value that cannot be read is recorded with its \
+error) and every fault. The desktop app's Export button writes the same format. Use it to \
+attach an ECU's state to a report, or to compare before and after flashing.",
+        after_help = "Examples:\n  fft-sovd snapshot components/bcm > bcm.json\n  fft-sovd snapshot bcm -o reports/\n  fft-sovd snapshot bcm | jq '.data[] | {id, value}'"
+    )]
+    Snapshot {
+        /// Component id (bcm) or entity path (components/bcm).
+        entity: ComponentArg,
+        /// Write to this file, or into this directory as <id>-<time>.json.
+        #[arg(long, short = 'o')]
+        output: Option<PathBuf>,
+    },
+    /// Read data resources: list them or read one value.
     #[command(subcommand)]
     Data(DataCmd),
-    /// Read faults (DTCs).
+    /// Read faults (diagnostic trouble codes).
     #[command(subcommand)]
     Faults(FaultsCmd),
+    /// List, inspect and delete the updates registered on the server.
+    #[command(subcommand)]
+    #[command(
+        long_about = "List, inspect and delete the update packages registered on the server \
+(the updates collection that `flash` registers into). Each flash run registers a new \
+update, so finished ones pile up; `updates prune` deletes every completed or failed one. \
+The desktop app's Flash panel shows the same list. --on picks the entity that holds the \
+collection; default: the flash.updatesOn setting, else vehicle level.",
+        after_help = "Examples:\n  fft-sovd updates list\n  fft-sovd updates show fw.bin-1797639606450\n  fft-sovd updates prune\n  fft-sovd updates list --on apps/ota_manager --json"
+    )]
+    Updates(UpdatesCmd),
+    /// List and run operations (routines such as a self test or an ECU reset).
+    #[command(subcommand)]
+    #[command(
+        long_about = "Operations are routines an entity runs on request, such as a self test, \
+an ECU reset or a calibration. `run` starts one and, for an asynchronous operation, polls \
+it until it completes or fails (Ctrl-C stops it on the server). Parameters go in as \
+--param key=value (JSON values like true or 3 are typed) or --params '{...}'. The desktop \
+app's Operations section does the same. Exit code 1 when the operation fails.",
+        after_help = "Examples:\n  fft-sovd operations list components/bcm\n  fft-sovd operations run components/bcm selfTest\n  fft-sovd operations run components/bcm ecuReset --param resetType=hard\n  fft-sovd operations run components/bcm selfTest --no-wait --json\n  fft-sovd operations status components/bcm selfTest exec-1"
+    )]
+    Operations(OperationsCmd),
+    /// Show or change the settings shared with the desktop app.
+    #[command(subcommand)]
+    #[command(
+        long_about = "Show or change the settings shared with the desktop app (its Settings \
+window, Cmd+, on macOS, Ctrl+, elsewhere). The CLI uses them as defaults: \
+connection.url, connection.token and connection.timeoutSecs for every command; \
+flash.uploadTo, flash.category, flash.updatesOn, flash.mode, flash.pollMs, \
+flash.phaseTimeoutSecs and flash.checkVersion for flash; logging.cli (log every run) \
+and logging.path / logging.details for the activity log. Flags and environment \
+variables always win; --no-config ignores the file. FFT_SOVD_CONFIG points at \
+another settings file.",
+        after_help = "Examples:\n  fft-sovd config show\n  fft-sovd config set connection.url http://10.0.0.5:7690/sovd\n  fft-sovd config set flash.mode automated\n  fft-sovd config get flash.uploadTo"
+    )]
+    Config(ConfigCmd),
     /// Flash a package: upload, register, prepare and execute an update.
-    /// Ctrl-C stops waiting; the server may still finish the update.
+    #[command(
+        long_about = "Flash a software package to a component, in the same steps as the \
+desktop app's Flash panel:
+
+  1. hash      compute the package's SHA-256 for the manifest
+  2. upload    POST the file to ENTITY/bulk-data/CATEGORY (--upload-to, --category)
+  3. register  POST an update manifest to the updates collection (--updates-on)
+  4. prepare   PUT .../prepare and poll the status until it completes
+  5. execute   PUT .../execute and poll until the ECU reports completed
+               (--automated runs 4 and 5 as one PUT .../automated)
+
+Before and after, the target's sw.version is read and printed, so you can see the \
+version change. Progress is printed as one line per stage change or 10 % step; \
+--verbose adds every request, the package hash, each status change and how long \
+each phase took. With --json every progress event is one JSON object per line \
+(verbose lines carry a \"detail\" field). Ctrl-C stops waiting; the \
+server may still finish the update, because SOVD has no call to abort it.",
+        after_help = "Examples:\n  \
+# local test server (server/start.sh)\n  \
+fft-sovd flash fw.bin --target bcm --upload-to apps/update-example\n\n  \
+# OpenSOVD gateway --mock: updates live on the app that receives the upload\n  \
+fft-sovd flash fw.bin -t ecu --upload-to apps/ota_manager --updates-on apps/ota_manager\n\n  \
+# machine-readable progress\n  \
+fft-sovd flash fw.bin -t bcm --upload-to apps/update-example --json | jq -c .stage"
+    )]
     Flash(FlashArgs),
 }
 
@@ -98,15 +322,16 @@ pub struct FlashArgs {
     #[arg(long, short = 't')]
     pub target: String,
     /// Entity whose bulk-data store receives the file, e.g. apps/update-example.
+    /// [default: flash.uploadTo from the settings, else apps/update-example]
     #[arg(long)]
-    pub upload_to: EntityArg,
-    /// Bulk-data category to upload into.
-    #[arg(long, default_value = "updates")]
-    pub category: String,
+    pub upload_to: Option<EntityArg>,
+    /// Bulk-data category to upload into. [default: flash.category, else updates]
+    #[arg(long)]
+    pub category: Option<String>,
     /// Update id. Defaults to the file name plus a timestamp, unique per run.
     #[arg(long)]
     pub id: Option<String>,
-    /// Update display name. Defaults to the id.
+    /// Update display name. Defaults to the package file name.
     #[arg(long)]
     pub name: Option<String>,
     /// Entity that holds the updates collection. Default: vehicle level.
@@ -114,32 +339,158 @@ pub struct FlashArgs {
     #[arg(long)]
     pub updates_on: Option<EntityArg>,
     /// Use one automated call instead of prepare + execute.
-    #[arg(long)]
+    #[arg(long, conflicts_with = "stepwise")]
     pub automated: bool,
-    /// Time between status polls, in milliseconds.
-    #[arg(long, default_value_t = 1000)]
-    pub poll_ms: u64,
-    /// Give up on a phase after this many seconds.
+    /// Prepare, then execute, even if the settings choose automated.
+    #[arg(long)]
+    pub stepwise: bool,
+    /// Time between status polls, in milliseconds. [default: flash.pollMs, else 1000]
+    #[arg(long)]
+    pub poll_ms: Option<u64>,
+    /// Give up on a phase after this many seconds. [default: flash.phaseTimeoutSecs; 0 = never]
     #[arg(long)]
     pub phase_timeout: Option<u64>,
+    /// Do not read the target's sw.version before and after flashing.
+    #[arg(long)]
+    pub no_version_check: bool,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum OperationsCmd {
+    /// The operations an entity offers.
+    List { entity: EntityArg },
+    /// One operation's description, as the server sends it.
+    Show {
+        entity: EntityArg,
+        /// Operation id, as listed by `operations list`.
+        id: String,
+    },
+    /// Run an operation and wait for its result.
+    Run {
+        entity: EntityArg,
+        /// Operation id, as listed by `operations list`.
+        id: String,
+        /// Input parameter as key=value (repeatable).
+        #[arg(long = "param", value_parser = parse_key_value)]
+        params: Vec<(String, String)>,
+        /// Input parameters as one JSON object.
+        #[arg(long = "params", value_name = "JSON", conflicts_with = "params")]
+        params_json: Option<String>,
+        /// Return as soon as an asynchronous run started (prints its execution id).
+        #[arg(long)]
+        no_wait: bool,
+        /// Poll interval in milliseconds for asynchronous runs.
+        #[arg(long, default_value_t = 500)]
+        poll_ms: u64,
+    },
+    /// Status and result of one execution.
+    Status {
+        entity: EntityArg,
+        id: String,
+        /// Execution id, as `run --no-wait` printed it.
+        execution: String,
+    },
+    /// Stop a running execution.
+    Stop {
+        entity: EntityArg,
+        id: String,
+        execution: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum UpdatesCmd {
+    /// Every registered update with its name, size and status.
+    List {
+        /// Entity holding the updates collection, e.g. `apps/ota_manager`.
+        #[arg(long)]
+        on: Option<EntityArg>,
+    },
+    /// One update: its manifest details and current status.
+    Show {
+        id: String,
+        #[arg(long)]
+        on: Option<EntityArg>,
+    },
+    /// Delete updates by id.
+    #[command(visible_alias = "rm")]
+    Delete {
+        #[arg(required = true)]
+        ids: Vec<String>,
+        #[arg(long)]
+        on: Option<EntityArg>,
+    },
+    /// Delete every completed or failed update.
+    Prune {
+        #[arg(long)]
+        on: Option<EntityArg>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ConfigCmd {
+    /// Print where the settings file is.
+    Path,
+    /// Print every setting with its value (JSON with --json).
+    Show,
+    /// Print one setting, e.g. connection.url.
+    Get { key: String },
+    /// Change one setting, e.g. `set flash.mode automated`. Values are JSON
+    /// (true, 30, "text") or plain text.
+    Set { key: String, value: String },
+    /// Put every setting back to its default.
+    Reset,
 }
 
 #[derive(Debug, Subcommand)]
 pub enum DataCmd {
     /// List the data resources of an entity.
+    #[command(
+        after_help = "Examples:\n  fft-sovd data list components/bcm\n  fft-sovd data list components/bcm --category identData"
+    )]
     List {
         entity: EntityArg,
         /// identData, currentData, storedData, sysInfo or x-... (repeatable).
         #[arg(long)]
         category: Vec<String>,
+        /// Only resources in this group (repeatable).
         #[arg(long)]
         group: Vec<String>,
+        /// Only resources with this tag (repeatable).
         #[arg(long)]
         tag: Vec<String>,
     },
-    /// Read the current value of one data resource.
+    /// Read every data value of an entity as one table; --watch repeats it.
+    #[command(
+        long_about = "Read every data value of an entity (or the ones that match --category, \
+--group and --tag) and print them as one table: id, name, category and value. Values are \
+read in parallel; one that fails shows its error instead of stopping the rest. --watch \
+re-reads them every few seconds until Ctrl-C, like the Live switch in the desktop app's \
+data table. With --json: one array per round (one line per round with --watch).",
+        after_help = "Examples:\n  fft-sovd data values components/ecu\n  fft-sovd data values apps/engine_control --category currentData --watch\n  fft-sovd data values components/bcm --watch 5 --json"
+    )]
+    Values {
+        entity: EntityArg,
+        /// identData, currentData, storedData, sysInfo or x-... (repeatable).
+        #[arg(long)]
+        category: Vec<String>,
+        /// Only resources in this group (repeatable).
+        #[arg(long)]
+        group: Vec<String>,
+        /// Only resources with this tag (repeatable).
+        #[arg(long)]
+        tag: Vec<String>,
+        /// Re-read every SECS seconds until Ctrl-C (default 2).
+        #[arg(long, value_name = "SECS", num_args = 0..=1, default_missing_value = "2")]
+        watch: Option<u64>,
+    },
+    /// Read the current value of one data resource, printed as JSON.
+    #[command(
+        after_help = "Examples:\n  fft-sovd data read components/bcm sw.version\n  fft-sovd data read components/bcm voltage --schema --json"
+    )]
     Read {
         entity: EntityArg,
+        /// Data resource id, as listed by `data list`.
         id: String,
         /// Include the value's JSON schema.
         #[arg(long)]
@@ -150,13 +501,18 @@ pub enum DataCmd {
 #[derive(Debug, Subcommand)]
 pub enum FaultsCmd {
     /// List the faults of an entity.
+    #[command(
+        after_help = "Examples:\n  fft-sovd faults list components/bcm\n  fft-sovd faults list components/bcm --status state=active --json"
+    )]
     List {
         entity: EntityArg,
-        /// Only faults at this severity or more severe.
+        /// Only faults at this severity or more severe (lower number = more severe).
         #[arg(long)]
         severity: Option<u32>,
+        /// Only faults in this scope, as the server names it.
         #[arg(long)]
         scope: Option<String>,
+        /// Only faults with this tag (repeatable).
         #[arg(long)]
         tag: Vec<String>,
         /// Status filter as key=value, e.g. state=active (repeatable).
@@ -164,7 +520,32 @@ pub enum FaultsCmd {
         status: Vec<(String, String)>,
     },
     /// Show one fault with its environment data.
-    Get { entity: EntityArg, code: String },
+    #[command(after_help = "Example:\n  fft-sovd faults get components/bcm B1001")]
+    Get {
+        entity: EntityArg,
+        /// Fault code, as listed by `faults list`.
+        code: String,
+    },
+    /// Clear (delete) faults: the given codes, or all of them with --all.
+    #[command(
+        long_about = "Clear faults on the ECU (SOVD DELETE faults): the given fault codes, \
+or every fault with --all (optionally only those in --scope). Faults that are still \
+present come back the next time the ECU detects them. The desktop app's Faults section has \
+the same Clear buttons. Prints what was cleared; with --json {cleared: [...]}.",
+        after_help = "Examples:\n  fft-sovd faults clear components/bcm B1001\n  fft-sovd faults clear components/bcm --all\n  fft-sovd faults clear components/bcm --all --scope body"
+    )]
+    Clear {
+        entity: EntityArg,
+        /// Fault codes to clear.
+        #[arg(required_unless_present = "all", conflicts_with = "all")]
+        codes: Vec<String>,
+        /// Clear every fault of the entity.
+        #[arg(long)]
+        all: bool,
+        /// With --all: only faults in this scope.
+        #[arg(long, requires = "all")]
+        scope: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -208,6 +589,25 @@ impl FromStr for EntityArg {
     }
 }
 
+/// A component given as a bare id (`bcm`) or as an entity path
+/// (`components/bcm`, `apps/x`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ComponentArg(pub EntityRef);
+
+impl FromStr for ComponentArg {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        if s.contains('/') {
+            s.parse::<EntityArg>().map(|e| Self(e.0))
+        } else if s.is_empty() {
+            Err("expected a component id, e.g. bcm".into())
+        } else {
+            Ok(Self(EntityRef::component(s)))
+        }
+    }
+}
+
 fn parse_key_value(s: &str) -> Result<(String, String), String> {
     s.split_once('=')
         .map(|(k, v)| (k.to_owned(), v.to_owned()))
@@ -225,21 +625,31 @@ pub enum CliError {
     Json(#[from] serde_json::Error),
     #[error("flash {0}")]
     Flash(#[from] sovd_client::flash::FlashError),
+    #[error(transparent)]
+    Settings(#[from] fft_core::settings::SettingsError),
+    #[error("{0}")]
+    Usage(String),
+    #[error("operation {0}")]
+    Operation(String),
 }
 
 /// Builds the client: discovers the SOVD version unless `--no-discover`.
 ///
 /// # Errors
 /// Invalid URL, or the discovery request failed.
-pub async fn connect(conn: &Connection) -> Result<SovdClient, sovd_client::Error> {
-    let mut builder = SovdClient::builder().timeout(Duration::from_secs(conn.timeout));
-    if let Some(t) = &conn.token {
+pub async fn connect(
+    conn: &Connection,
+    settings: &Settings,
+) -> Result<SovdClient, sovd_client::Error> {
+    let r = conn.resolve(settings);
+    let mut builder = SovdClient::builder().timeout(Duration::from_secs(r.timeout));
+    if let Some(t) = &r.token {
         builder = builder.bearer_token(t);
     }
     if conn.no_discover {
-        builder.base_url(&conn.url).build()
+        builder.base_url(&r.url).build()
     } else {
-        SovdClient::discover(&conn.url, builder).await
+        SovdClient::discover(&r.url, builder).await
     }
 }
 
@@ -248,9 +658,145 @@ pub async fn connect(conn: &Connection) -> Result<SovdClient, sovd_client::Error
 /// # Errors
 /// Server, transport or output errors.
 pub async fn run(cli: &Cli, out: &mut impl Write) -> Result<(), CliError> {
-    let client = connect(&cli.conn).await?;
+    if let Command::Config(cmd) = &cli.command {
+        return config::run(cmd, cli.json, out);
+    }
+    let settings = cli.settings();
+    let log = cli.activity_log(&settings);
+    let (action, target) = cli.command.describe();
+    log.log(
+        "usage",
+        &format!("{action} {target} on {}", cli.conn.resolve(&settings).url),
+    );
+    let started = Instant::now();
+    let result = run_command(cli, &settings, &log, out).await;
+    let error = result.as_ref().err().map(ToString::to_string);
+    log.usage(
+        action,
+        &target,
+        started.elapsed(),
+        error.as_deref().map_or(Ok(()), Err),
+    );
+    result
+}
+
+impl Cli {
+    /// The settings file, unless `--no-config`. A broken file is reported on
+    /// stderr and the defaults are used.
+    #[must_use]
+    pub fn settings(&self) -> Settings {
+        if self.no_config {
+            return Settings::default();
+        }
+        Settings::load().unwrap_or_else(|e| {
+            eprintln!("warning: {e}; using default settings");
+            Settings::default()
+        })
+    }
+
+    /// The log `--log-file` (or the `logging.cli` setting) asks for, or a
+    /// disabled one. A log that cannot be opened is reported on stderr and
+    /// does not stop the command.
+    #[must_use]
+    pub fn activity_log(&self, settings: &Settings) -> ActivityLog {
+        let logging = &settings.logging;
+        let path = match &self.log_file {
+            Some(p) if !p.as_os_str().is_empty() => Some(p.clone()),
+            Some(_) => None,
+            None if logging.cli => None,
+            None => return ActivityLog::disabled(),
+        };
+        let path = path
+            .or_else(|| (!logging.path.is_empty()).then(|| PathBuf::from(&logging.path)))
+            .or_else(fft_core::paths::default_log_file);
+        let Some(path) = path else {
+            return ActivityLog::disabled();
+        };
+        ActivityLog::open(&path, "cli").map_or_else(
+            |e| {
+                eprintln!("warning: cannot write log file {}: {e}", path.display());
+                ActivityLog::disabled()
+            },
+            |l| l.with_details(logging.details),
+        )
+    }
+}
+
+impl Command {
+    /// Command name and its main argument, for the log.
+    #[must_use]
+    pub fn describe(&self) -> (&'static str, String) {
+        let path = |e: &EntityRef| e.segments().join("/");
+        match self {
+            Self::Info => ("info", String::new()),
+            Self::Overview => ("overview", String::new()),
+            Self::List { kind, .. } => ("list", format!("{kind:?}").to_lowercase()),
+            Self::Entity { entity } => ("entity", path(&entity.0)),
+            Self::Children { entity, .. } => ("children", path(&entity.0)),
+            Self::SwVersion { entity } => ("sw-version", path(&entity.0)),
+            Self::Data(DataCmd::List { entity, .. }) => ("data list", path(&entity.0)),
+            Self::Data(DataCmd::Values { entity, .. }) => ("data values", path(&entity.0)),
+            Self::Data(DataCmd::Read { entity, id, .. }) => {
+                ("data read", format!("{} {id}", path(&entity.0)))
+            }
+            Self::Faults(FaultsCmd::List { entity, .. }) => ("faults list", path(&entity.0)),
+            Self::Faults(FaultsCmd::Get { entity, code }) => {
+                ("faults get", format!("{} {code}", path(&entity.0)))
+            }
+            Self::Faults(FaultsCmd::Clear { entity, codes, .. }) => (
+                "faults clear",
+                format!("{} {}", path(&entity.0), codes.join(" "))
+                    .trim_end()
+                    .to_owned(),
+            ),
+            Self::Flash(f) => ("flash", format!("{} -> {}", f.package.display(), f.target)),
+            Self::Config(_) => ("config", String::new()),
+            Self::Snapshot { entity, .. } => ("snapshot", path(&entity.0)),
+            Self::Operations(o) => match o {
+                OperationsCmd::List { entity } => ("operations list", path(&entity.0)),
+                OperationsCmd::Show { entity, id } => {
+                    ("operations show", format!("{} {id}", path(&entity.0)))
+                }
+                OperationsCmd::Run { entity, id, .. } => {
+                    ("operations run", format!("{} {id}", path(&entity.0)))
+                }
+                OperationsCmd::Status {
+                    entity,
+                    id,
+                    execution,
+                } => (
+                    "operations status",
+                    format!("{} {id} {execution}", path(&entity.0)),
+                ),
+                OperationsCmd::Stop {
+                    entity,
+                    id,
+                    execution,
+                } => (
+                    "operations stop",
+                    format!("{} {id} {execution}", path(&entity.0)),
+                ),
+            },
+            Self::Updates(u) => match u {
+                UpdatesCmd::List { .. } => ("updates list", String::new()),
+                UpdatesCmd::Show { id, .. } => ("updates show", id.clone()),
+                UpdatesCmd::Delete { ids, .. } => ("updates delete", ids.join(" ")),
+                UpdatesCmd::Prune { .. } => ("updates prune", String::new()),
+            },
+        }
+    }
+}
+
+async fn run_command(
+    cli: &Cli,
+    settings: &Settings,
+    log: &ActivityLog,
+    out: &mut impl Write,
+) -> Result<(), CliError> {
+    let client = connect(&cli.conn, settings).await?;
     let json = cli.json;
     match &cli.command {
+        Command::Overview => overview::run(&client, json, out).await?,
         Command::Info => {
             let versions = client.version_info().await?;
             let caps = client.server_capabilities().await?;
@@ -309,10 +855,62 @@ pub async fn run(cli: &Cli, out: &mut impl Write) -> Result<(), CliError> {
             };
             write_entities(out, json, &items)?;
         }
+        Command::SwVersion { entity } => {
+            let v = sovd_client::flash::software_version(&client, &entity.0).await?;
+            if json {
+                return emit_json(
+                    out,
+                    &serde_json::json!({ "entity": entity.0.segments().join("/"), "swVersion": v }),
+                );
+            }
+            writeln!(out, "{}", v.as_deref().unwrap_or("unknown"))?;
+        }
         Command::Data(cmd) => run_data(&client, cmd, json, out).await?,
         Command::Faults(cmd) => run_faults(&client, cmd, json, out).await?,
-        Command::Flash(args) => flash::run(&client, args, json, out).await?,
+        Command::Flash(args) => {
+            flash::run(&client, args, settings, json, cli.verbose, log, out).await?;
+        }
+        Command::Config(cmd) => config::run(cmd, json, out)?,
+        Command::Snapshot { entity, output } => {
+            run_snapshot(&client, &entity.0, output.as_deref(), json, out).await?;
+        }
+        Command::Updates(cmd) => updates::run(&client, cmd, settings, json, out).await?,
+        Command::Operations(cmd) => operations::run(&client, cmd, json, out).await?,
     }
+    Ok(())
+}
+
+/// `fft-sovd snapshot`: one JSON document about `entity`, to stdout or a file.
+async fn run_snapshot(
+    client: &SovdClient,
+    entity: &EntityRef,
+    output: Option<&std::path::Path>,
+    json: bool,
+    out: &mut impl Write,
+) -> Result<(), CliError> {
+    let tool = concat!("fft-sovd ", env!("CARGO_PKG_VERSION"));
+    let snap = fft_core::snapshot::take(client, entity, tool).await?;
+    let Some(p) = output else {
+        return emit_json(out, &snap);
+    };
+    let file = if p.is_dir() {
+        p.join(fft_core::snapshot::file_name(&snap))
+    } else {
+        p.to_path_buf()
+    };
+    let text = serde_json::to_string_pretty(&snap)?;
+    std::fs::write(&file, text + "\n")?;
+    if json {
+        return emit_json(out, &serde_json::json!({ "file": file }));
+    }
+    writeln!(
+        out,
+        "Saved {} ({} data values, {} faults) to {}",
+        snap.entity,
+        snap.data.len(),
+        snap.faults.as_ref().map_or(0, Vec::len),
+        file.display()
+    )?;
     Ok(())
 }
 
@@ -329,16 +927,7 @@ async fn run_data(
             group,
             tag,
         } => {
-            let mut q = DataQuery::default();
-            for c in category {
-                q = q.category(parse_category(c));
-            }
-            for g in group {
-                q = q.group(g);
-            }
-            for t in tag {
-                q = q.tag(t);
-            }
+            let q = data_query(category, group, tag);
             let items = client.list_data(&entity.0, &q).await?;
             if json {
                 return emit_json(out, &items);
@@ -353,6 +942,16 @@ async fn run_data(
                 ]);
             }
             t.write(out)?;
+        }
+        DataCmd::Values {
+            entity,
+            category,
+            group,
+            tag,
+            watch,
+        } => {
+            let q = data_query(category, group, tag);
+            values::run(client, &entity.0, &q, *watch, json, out).await?;
         }
         DataCmd::Read { entity, id, schema } => {
             let v = if *schema {
@@ -374,6 +973,20 @@ async fn run_data(
         }
     }
     Ok(())
+}
+
+fn data_query(category: &[String], group: &[String], tag: &[String]) -> DataQuery {
+    let mut q = DataQuery::default();
+    for c in category {
+        q = q.category(parse_category(c));
+    }
+    for g in group {
+        q = q.group(g);
+    }
+    for t in tag {
+        q = q.tag(t);
+    }
+    q
 }
 
 async fn run_faults(
@@ -443,6 +1056,30 @@ async fn run_faults(
             if let Some(env) = &f.environment_data {
                 writeln!(out, "environment data:")?;
                 emit_json(out, env)?;
+            }
+        }
+        FaultsCmd::Clear {
+            entity,
+            codes,
+            all,
+            scope,
+        } => {
+            let only: &[String] = if *all { &[] } else { codes };
+            let cleared =
+                fft_core::faults::clear(client, &entity.0, only, scope.as_deref()).await?;
+            if json {
+                return emit_json(out, &serde_json::json!({ "cleared": cleared }));
+            }
+            let where_ = entity.0.segments().join("/");
+            match cleared.len() {
+                0 => writeln!(out, "No faults to clear on {where_}.")?,
+                n => writeln!(
+                    out,
+                    "Cleared {n} fault{} on {}: {}",
+                    if n == 1 { "" } else { "s" },
+                    where_,
+                    cleared.join(", ")
+                )?,
             }
         }
     }
@@ -552,9 +1189,71 @@ mod tests {
         let Command::Flash(f) = cli.command else {
             panic!("not a flash command")
         };
-        assert_eq!(f.upload_to.0, EntityRef::app("ota_manager"));
+        assert_eq!(f.upload_to.unwrap().0, EntityRef::app("ota_manager"));
         assert!(f.automated);
-        assert_eq!(f.category, "updates");
+        assert!(f.category.is_none());
+    }
+
+    #[test]
+    fn component_arg_accepts_bare_ids_and_paths() {
+        let c: ComponentArg = "bcm".parse().unwrap();
+        assert_eq!(c.0, EntityRef::component("bcm"));
+        let c: ComponentArg = "apps/x".parse().unwrap();
+        assert_eq!(c.0, EntityRef::app("x"));
+        assert!("".parse::<ComponentArg>().is_err());
+    }
+
+    #[test]
+    fn flags_win_over_settings_and_settings_over_defaults() {
+        let mut settings = Settings::default();
+        settings.connection.url = "http://saved:7690/sovd".into();
+        settings.connection.timeout_secs = 7;
+        settings.flash.mode = fft_core::settings::FlashModeSetting::Automated;
+        settings.flash.upload_to = "apps/ota".into();
+
+        let cli = Cli::try_parse_from(["fft-sovd", "flash", "fw.bin", "-t", "bcm"]).unwrap();
+        let r = cli.conn.resolve(&settings);
+        assert_eq!(r.url, "http://saved:7690/sovd");
+        assert_eq!(r.timeout, 7);
+        let Command::Flash(f) = &cli.command else {
+            panic!()
+        };
+        let plan = f.plan(&settings).unwrap();
+        assert_eq!(plan.upload_to, EntityRef::app("ota"));
+        assert_eq!(plan.mode, sovd_client::flash::FlashMode::Automated);
+        assert_eq!(plan.category, "updates");
+
+        let cli = Cli::try_parse_from([
+            "fft-sovd",
+            "-u",
+            "http://flag/sovd",
+            "--timeout",
+            "3",
+            "flash",
+            "fw.bin",
+            "-t",
+            "bcm",
+            "--upload-to",
+            "apps/x",
+            "--stepwise",
+        ])
+        .unwrap();
+        let r = cli.conn.resolve(&settings);
+        assert_eq!((r.url.as_str(), r.timeout), ("http://flag/sovd", 3));
+        let Command::Flash(f) = &cli.command else {
+            panic!()
+        };
+        let plan = f.plan(&settings).unwrap();
+        assert_eq!(plan.upload_to, EntityRef::app("x"));
+        assert_eq!(plan.mode, sovd_client::flash::FlashMode::Stepwise);
+
+        let r = cli.conn.resolve(&Settings::default());
+        assert_eq!(r.url, "http://flag/sovd");
+        let none = Cli::try_parse_from(["fft-sovd", "info"]).unwrap();
+        // The built-in default when neither flag nor settings give a URL.
+        let mut empty = Settings::default();
+        empty.connection.url.clear();
+        assert_eq!(none.conn.resolve(&empty).url, DEFAULT_URL);
     }
 
     #[test]

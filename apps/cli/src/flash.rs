@@ -1,34 +1,60 @@
-//! `fft-sovd flash`: the same flow as the desktop Flash screen
+//! `fft-sovd flash`: the same flow as the desktop Flash panel
 //! ([`sovd_client::flash::run_flash`]), with progress printed as lines.
 
 use std::io::Write;
 use std::sync::Arc;
 
-use sovd_client::flash::{run_flash, FlashEvent, FlashMode, FlashPlan, FlashStage};
-use sovd_client::SovdClient;
+use sovd_client::flash::{
+    run_flash, software_version, FlashEvent, FlashMode, FlashPlan, FlashStage,
+};
+use sovd_client::{EntityRef, SovdClient};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-use crate::{CliError, FlashArgs};
+use fft_core::settings::{FlashModeSetting, Settings};
+
+use crate::{CliError, EntityArg, FlashArgs};
 
 impl FlashArgs {
-    fn plan(&self) -> FlashPlan {
-        FlashPlan {
+    /// The plan from the flags, with the settings filling what is not given.
+    ///
+    /// # Errors
+    /// An entity path in the settings does not parse.
+    pub fn plan(&self, settings: &Settings) -> Result<FlashPlan, CliError> {
+        let f = &settings.flash;
+        let entity = |text: &str, key: &str| {
+            text.parse::<EntityArg>()
+                .map(|e| e.0)
+                .map_err(|e| CliError::Usage(format!("setting flash.{key}: {e}")))
+        };
+        let upload_to = match &self.upload_to {
+            Some(e) => e.0.clone(),
+            None => entity(&f.upload_to, "uploadTo")?,
+        };
+        let updates_entity = match &self.updates_on {
+            Some(e) => Some(e.0.clone()),
+            None if f.updates_on.trim().is_empty() => None,
+            None => Some(entity(&f.updates_on, "updatesOn")?),
+        };
+        let automated = self.automated || (!self.stepwise && f.mode == FlashModeSetting::Automated);
+        Ok(FlashPlan {
             package: self.package.clone(),
-            upload_to: self.upload_to.0.clone(),
-            category: self.category.clone(),
+            upload_to,
+            category: self.category.clone().unwrap_or_else(|| f.category.clone()),
             update_id: self.id.clone(),
             update_name: self.name.clone(),
             target_entity: self.target.clone(),
-            updates_entity: self.updates_on.as_ref().map(|e| e.0.clone()),
-            mode: if self.automated {
+            updates_entity,
+            mode: if automated {
                 FlashMode::Automated
             } else {
                 FlashMode::Stepwise
             },
-            poll_interval_ms: self.poll_ms,
-            phase_timeout_secs: self.phase_timeout,
-        }
+            poll_interval_ms: self.poll_ms.unwrap_or(f.poll_ms),
+            phase_timeout_secs: self
+                .phase_timeout
+                .or((f.phase_timeout_secs > 0).then_some(f.phase_timeout_secs)),
+        })
     }
 }
 
@@ -37,10 +63,37 @@ impl FlashArgs {
 pub async fn run(
     client: &SovdClient,
     args: &FlashArgs,
+    settings: &Settings,
     json: bool,
+    verbose: bool,
+    log: &fft_core::activity::ActivityLog,
     out: &mut impl Write,
 ) -> Result<(), CliError> {
-    let plan = args.plan();
+    let plan = args.plan(settings)?;
+    let target = EntityRef::component(&args.target);
+    let check_version = !args.no_version_check && settings.flash.check_version && !json;
+    let before = if check_version {
+        // A version we cannot read must not stop the flash.
+        software_version(client, &target).await.ok().flatten()
+    } else {
+        None
+    };
+    if check_version {
+        log.log(
+            "flash",
+            &format!(
+                "{} software before: {}",
+                args.target,
+                before.as_deref().unwrap_or("unknown")
+            ),
+        );
+        writeln!(
+            out,
+            "{} software before: {}",
+            args.target,
+            before.as_deref().unwrap_or("unknown")
+        )?;
+    }
     let cancel = CancellationToken::new();
     let on_ctrl_c = cancel.clone();
     let ctrl_c = tokio::spawn(async move {
@@ -57,8 +110,12 @@ pub async fn run(
 
     let flow = run_flash(client, &plan, cancel, sink);
     let print = async {
-        let mut printer = Printer::default();
+        let mut printer = Printer {
+            verbose,
+            ..Printer::default()
+        };
         while let Some(event) = rx.recv().await {
+            log.flash_event(&event);
             printer.print(out, json, &event)?;
         }
         Ok::<(), CliError>(())
@@ -70,12 +127,35 @@ pub async fn run(
     if !json {
         writeln!(out, "Update {id} flashed to {}", args.target)?;
     }
+    if check_version {
+        let after = software_version(client, &target).await.ok().flatten();
+        let after_text = after.as_deref().unwrap_or("unknown");
+        log.log(
+            "flash",
+            &format!("{} software after: {after_text}", args.target),
+        );
+        if after == before {
+            writeln!(
+                out,
+                "{} software after:  {after_text} (unchanged)",
+                args.target
+            )?;
+        } else {
+            writeln!(
+                out,
+                "{} software after:  {after_text} (was {})",
+                args.target,
+                before.as_deref().unwrap_or("unknown")
+            )?;
+        }
+    }
     Ok(())
 }
 
 /// Remembers what was printed last, so a line appears only on change.
 #[derive(Default)]
 struct Printer {
+    verbose: bool,
     stage: Option<FlashStage>,
     message: Option<String>,
     decile: Option<u8>,
@@ -86,6 +166,15 @@ impl Printer {
         if json {
             serde_json::to_writer(&mut *out, e)?;
             writeln!(out)?;
+            return Ok(());
+        }
+        if let Some(d) = &e.detail {
+            if self.verbose {
+                #[allow(clippy::cast_precision_loss)]
+                let at = e.elapsed_ms as f64 / 1000.0;
+                writeln!(out, "        +{at:.3}s {d}")?;
+                out.flush()?;
+            }
             return Ok(());
         }
         // Whole tens only; the cast cannot overflow after the clamp.

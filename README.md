@@ -9,6 +9,7 @@ and flashing, built in Rust with [Tauri 2](https://v2.tauri.app). It targets
 | Path | What it is |
 | --- | --- |
 | `crates/sovd-client` | Reusable SOVD HTTP client library (`sovd_client`) |
+| `crates/fft-core` | Shared by app and CLI: file locations and the activity log |
 | `apps/cli` | Standalone command line client `fft-sovd`, no GUI needed |
 | `apps/desktop/src-tauri` | Tauri backend (`fft-sovd-client-desktop`): commands that wrap the client |
 | `apps/desktop/src` | Frontend: Svelte 5 + TypeScript + Vite, no UI framework |
@@ -60,11 +61,14 @@ machine without a desktop session, e.g. a test bench or CI runner.
 
 | Option | Env | Default | |
 | --- | --- | --- | --- |
-| `-u`, `--url` | `FFT_SOVD_URL` | `http://localhost:7690/sovd` | Server root; the SOVD version is discovered from its version-info |
+| `-u`, `--url` | `FFT_SOVD_URL` | `connection.url` setting, else `http://localhost:7690/sovd` | Server root; the SOVD version is discovered from its version-info |
 | `--no-discover` | | off | Treat `--url` as the versioned base URI (e.g. `.../sovd/v1`) |
-| `--token` | `FFT_SOVD_TOKEN` | none | Bearer token sent with every request |
-| `--timeout` | | `30` | Request timeout in seconds |
+| `--token` | `FFT_SOVD_TOKEN` | `connection.token` setting | Bearer token sent with every request |
+| `--timeout` | | `connection.timeoutSecs` setting, else `30` | Request timeout in seconds |
 | `--json` | | off | Print JSON instead of tables |
+| `-v`, `--verbose` | | off | More output (for `flash`: requests, hashes, status changes, timings) |
+| `--log-file [PATH]` | `FFT_SOVD_LOG_FILE` | off | Append to the activity log (see below) |
+| `--no-config` | | off | Ignore the settings file |
 
 Options work before or after the command. No server at hand? Start the local
 test server with `server/start.sh` (see [server/README.md](server/README.md)).
@@ -77,16 +81,27 @@ Entities are written as `kind/id[/sub...]`, with kind `components`, `apps`,
 | Command | What it does |
 | --- | --- |
 | `fft-sovd info` | SOVD versions and top-level collections the server offers |
+| `fft-sovd overview` (alias `status`) | Every component with its software version and fault count (the app's component list and fault total) |
 | `fft-sovd list components\|apps\|areas [--tag T]` | List entities of one kind |
 | `fft-sovd entity ENTITY` | What one entity offers (data, faults, updates, ...) |
 | `fft-sovd children ENTITY [subcomponents\|hosts\|contains]` | Direct children of an entity |
+| `fft-sovd sw-version COMPONENT` | Installed software version (`sw.version`), e.g. `fft-sovd sw-version bcm` |
 | `fft-sovd data list ENTITY [--category C] [--group G] [--tag T]` | Data resources (categories: `identData`, `currentData`, `storedData`, `sysInfo`, `x-...`) |
 | `fft-sovd data read ENTITY ID [--schema]` | Current value of one data resource, as JSON |
+| `fft-sovd data values ENTITY [--category C] [--watch [SECS]]` | Every data value as one table (the app's data table); `--watch` re-reads every SECS (default 2) until Ctrl-C, like the app's Live switch |
 | `fft-sovd faults list ENTITY [--severity N] [--scope S] [--status key=value]` | Faults (DTCs) |
 | `fft-sovd faults get ENTITY CODE` | One fault with its environment data |
-| `fft-sovd flash PACKAGE -t TARGET --upload-to ENTITY [...]` | Upload, register, prepare and execute an update |
+| `fft-sovd faults clear ENTITY CODE...` / `--all [--scope S]` | Clear (delete) faults on the ECU; the app's Faults section has the same Clear buttons |
+| `fft-sovd operations list ENTITY` | Operations (routines) the entity offers: id, name, sync/async |
+| `fft-sovd operations run ENTITY ID [--param k=v]... [--params JSON] [--no-wait]` | Run one and wait for its result (Ctrl-C stops it); exit code 1 when it fails |
+| `fft-sovd operations status|stop ENTITY ID EXEC` | Follow or stop an asynchronous run |
+| `fft-sovd flash PACKAGE -t TARGET [--upload-to ENTITY] [...]` | Upload, register, prepare and execute an update |
+| `fft-sovd snapshot COMPONENT [-o FILE\|DIR]` | Everything about one entity (offers, software version, all data values, faults) as one JSON document; the app's Export button writes the same |
+| `fft-sovd updates list\|show ID\|delete ID...\|prune [--on ENTITY]` | Updates registered on the server; `prune` deletes completed and failed ones |
+| `fft-sovd config show\|get\|set\|reset\|path` | Settings shared with the desktop app |
 
-`fft-sovd --help` and `fft-sovd <command> --help` list every option.
+`fft-sovd --help` explains the workflow, entity paths and environment
+variables; `fft-sovd <command> --help` explains each command with examples.
 
 ### Examples
 
@@ -97,7 +112,9 @@ fft-sovd info
 fft-sovd list components
 fft-sovd entity components/bcm
 fft-sovd data list components/bcm --category identData
+fft-sovd overview
 fft-sovd data read components/bcm sw.version
+fft-sovd data values components/ecu --watch
 fft-sovd faults list components/bcm --status state=active --json
 ```
 
@@ -111,13 +128,18 @@ fft-sovd flash fw.bin --target bcm --upload-to apps/update-example
 | Flash option | Default | |
 | --- | --- | --- |
 | `-t`, `--target` | required | Component the package is flashed to |
-| `--upload-to` | required | Entity whose `bulk-data` receives the file |
-| `--category` | `updates` | Bulk-data category to upload into |
+| `--upload-to` | `flash.uploadTo` setting (`apps/update-example`) | Entity whose `bulk-data` receives the file |
+| `--category` | `flash.category` setting (`updates`) | Bulk-data category to upload into |
 | `--updates-on` | vehicle level | Entity that holds the `updates` collection; on the OpenSOVD gateway `--mock` use the same app as `--upload-to` (e.g. `apps/ota_manager`) |
 | `--id` / `--name` | unique id from the file name / the id | Update id and display name |
-| `--automated` | off | One `automated` call instead of `prepare` + `execute` |
+| `--automated` / `--stepwise` | `flash.mode` setting (stepwise) | One `automated` call, or `prepare` + `execute` |
 | `--poll-ms` | `1000` | Status poll interval |
 | `--phase-timeout` | none | Give up on a phase after this many seconds |
+| `--no-version-check` | off | Skip reading the target's `sw.version` before and after |
+| `-v`, `--verbose` | off | Also print every request, the package hash, each status change and phase timings |
+
+Without `--json`, the target's software version is printed before and after
+flashing, as the desktop app shows it.
 
 Progress is printed as one line per stage change or 10 % step; with `--json`
 every progress event is one JSON object per line:
@@ -126,9 +148,61 @@ every progress event is one JSON object per line:
 {"stage":"executing","overallPercent":62.5,"stagePercent":40.0,"message":"Writing block 3/8","bytesSent":null,"bytesTotal":null,"entities":[{"entity":"bcm","status":"inProgress","progress":40}],"updateId":"fw.bin-1766093400000"}
 ```
 
+Events also carry `elapsedMs` (since the flow started); verbose lines are extra
+events with a `detail` field, whose other fields repeat the last progress.
 `stage` is one of `hashing`, `uploading`, `registering`, `preparing`,
 `executing`, `completed`, `failed`, `cancelled`. Ctrl-C stops waiting; the
 server may still finish the update.
+
+### Settings (shared with the app)
+
+The desktop app's Settings (Cmd+, on macOS, Ctrl+, on Linux and Windows, or the
+gear button) and the CLI use one file, `settings.json`:
+
+| OS | File |
+| --- | --- |
+| macOS | `~/Library/Application Support/dev.fft.sovd-client/settings.json` |
+| Linux | `~/.config/dev.fft.sovd-client/settings.json` |
+| Windows | `%APPDATA%\dev.fft.sovd-client\settings.json` |
+
+`FFT_SOVD_CONFIG` points at another file. The CLI takes its defaults from it:
+`connection.url`, `connection.token`, `connection.timeoutSecs`, the `flash.*`
+values (upload entity, category, updates entity, mode, poll interval, phase
+timeout, version check) and `logging.*`. Flags and environment variables
+always win; `--no-config` ignores the file.
+
+```sh
+fft-sovd config show
+fft-sovd config set connection.url http://10.0.0.5:7690/sovd
+fft-sovd config set flash.mode automated      # --stepwise overrides it per run
+fft-sovd config get flash.uploadTo
+fft-sovd config reset
+```
+
+With these defaults a flash needs only the package and the target:
+`fft-sovd flash fw.bin -t bcm`.
+
+### Activity log (profiling)
+
+The desktop app writes everything it does to a plain text log: every
+connection and request with its duration and result, every flash step with the
+verbose details, and per flash run a profile line with the time spent in each
+stage and the upload throughput:
+
+```text
+2026-12-19T00:20:09.463Z app  [profile] fw.bin-1797639606450 completed after 3.012 s: hashing 1 ms, uploading 1 ms (300000 bytes, 300.00 MB/s), registering 2 ms, preparing 1.004 s, executing 2.004 s
+```
+
+| OS | File |
+| --- | --- |
+| macOS | `~/Library/Logs/dev.fft.sovd-client/fft-sovd-client.log` |
+| Linux | `~/.local/share/dev.fft.sovd-client/logs/fft-sovd-client.log` |
+| Windows | `%LOCALAPPDATA%\dev.fft.sovd-client\logs\fft-sovd-client.log` |
+
+The flash panel shows the file and opens its folder. The CLI logs the same way
+with `--log-file` (into the app's file), `--log-file PATH`, or on every run
+with the setting `logging.cli`; lines are marked
+`app` or `cli`. Past 5 MB the file moves to `fft-sovd-client.log.1`.
 
 ### Exit codes and output
 
@@ -161,7 +235,11 @@ About the tool:
   - `fft-sovd list components|apps|areas --json` -> array of {id, name, href, tags?}
   - `fft-sovd entity <entity> --json` -> the entity's capabilities
   - `fft-sovd data list <entity> [--category identData|currentData|storedData|sysInfo] --json`
+  - `fft-sovd overview --json` -> [{id, name, swVersion, faults}] (null = not reported / no faults resource)
+  - `fft-sovd faults clear <entity> <code>...|--all --json` -> {cleared: [codes]}
+  - `fft-sovd operations run <entity> <id> --json` -> {status: completed|failed|running, execution?, parameters?, error?, elapsedMs}
   - `fft-sovd data read <entity> <data-id> --json` -> {id, data, errors?}
+  - `fft-sovd data values <entity> --json` -> [{id, name, category, value?, error?}] (with `--watch`: one compact array per line)
   - `fft-sovd faults list <entity> [--status state=active] --json`
   - `fft-sovd faults get <entity> <code> --json`
   - `fft-sovd flash <file> --target <component> --upload-to <entity>
@@ -239,4 +317,8 @@ files plus `SHA256SUMS.txt`:
   return `Result<T, CommandError>`; the error reaches the frontend as `{ kind, message }`.
 - Progress for long-running work is sent as events named `sovd://<area>/<event>`.
 - Frontend calls go through the typed wrappers in `src/lib/api.ts`.
-- A new screen is `src/views/<Name>.svelte` plus one entry in `src/lib/nav.ts`.
+- The app is one window (`src/App.svelte`): server bar on top, then three panels:
+  components (`views/ComponentList.svelte`), the selected component's details,
+  data and faults (`views/ComponentDetail.svelte`) and flashing (`views/Flash.svelte`).
+  Shared state (connection, components, selection) is in `src/lib/connection.svelte.ts`.
+- Every app feature has a CLI twin; `src/lib/api.ts` names it next to each call.

@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
-  import { api, errorText, type Component } from "../lib/api";
+  import { api, errorText } from "../lib/api";
+  import { refreshSummary, vehicle } from "../lib/connection.svelte";
+  import { parseEntity, prefs } from "../lib/settings.svelte";
   import {
     formatBytes,
     isFinal,
@@ -22,10 +24,34 @@
   let uploadId = $state("update-example");
   let category = $state("updates");
   let updateId = $state("");
+  let updatesOn = $state("");
+  let confirming = $state(false);
 
-  // Offer the server's components as targets; typing any id still works.
-  let components = $state<Component[]>([]);
-  api.listComponents().then((c) => (components = c)).catch(() => {});
+  // Start from the defaults in Settings; they apply again whenever saved.
+  $effect(() => {
+    const f = prefs.value?.flash;
+    if (!f || running) return;
+    mode = f.mode;
+    category = f.category;
+    updatesOn = f.updatesOn;
+    const up = parseEntity(f.uploadTo);
+    if (up) {
+      uploadKind = up.kind;
+      uploadId = up.id;
+    }
+  });
+  $effect(() => {
+    const d = prefs.value?.appearance.showDetails;
+    if (d !== undefined) showDetails = d;
+  });
+  const checkVersion = $derived(prefs.value?.flash.checkVersion ?? true);
+
+  // The target follows the component selected on the left (not mid-run);
+  // typing any id still works.
+  $effect(() => {
+    const sel = vehicle.selected;
+    if (sel && vehicle.selectedKind === "component" && !running) targetEntity = sel;
+  });
 
   // Installed software version of the target, read from its `sw.version`.
   // undefined = not known yet, null = the ECU does not report one.
@@ -35,7 +61,7 @@
     const target = targetEntity.trim();
     installedVersion = undefined;
     clearTimeout(versionTimer);
-    if (!target) return;
+    if (!target || !checkVersion) return;
     versionTimer = setTimeout(async () => {
       const v = await api.softwareVersion(target).catch(() => null);
       if (targetEntity.trim() === target) installedVersion = v;
@@ -50,7 +76,36 @@
 
   // ── Run state ───────────────────────────────────────────────────────────
   let current = $state<FlashEvent | null>(null);
-  let log = $state<{ at: string; stage: FlashStage; text: string }[]>([]);
+  type LogEntry = { at: string; elapsed: string; stage: FlashStage; text: string; detail: boolean };
+  let log = $state<LogEntry[]>([]);
+  let showDetails = $state(true);
+  const shownLog = $derived(showDetails ? log : log.filter((l) => !l.detail));
+  let logEl = $state<HTMLUListElement | null>(null);
+  let copied = $state(false);
+  let logFile = $state<string | null>(null);
+  api.logFilePath().then((p) => (logFile = p)).catch(() => {});
+
+  function addLog(e: FlashEvent, text: string, detail: boolean) {
+    log.push({
+      at: new Date().toLocaleTimeString(),
+      elapsed: `+${((e.elapsedMs ?? 0) / 1000).toFixed(3)}s`,
+      stage: e.stage,
+      text,
+      detail,
+    });
+    // Follow the newest line unless the user scrolled up.
+    const el = logEl;
+    if (el && el.scrollHeight - el.scrollTop - el.clientHeight < 40) {
+      queueMicrotask(() => (el.scrollTop = el.scrollHeight));
+    }
+  }
+
+  async function copyLog() {
+    const text = log.map((l) => `${l.at} ${l.elapsed} [${l.stage}] ${l.text}`).join("\n");
+    await navigator.clipboard.writeText(text);
+    copied = true;
+    setTimeout(() => (copied = false), 1500);
+  }
   let startError = $state<string | null>(null);
   let cancelling = $state(false);
   const running = $derived(current !== null && !isFinal(current.stage));
@@ -77,6 +132,10 @@
   let unlisten: (() => void) | undefined;
   onMount(async () => {
     unlisten = await onFlashProgress((e) => {
+      if (e.detail) {
+        addLog(e, e.detail, true);
+        return;
+      }
       const idx = steps.findIndex((s) => s.stage.includes(e.stage));
       if (idx > reached) reached = idx;
       // Final events carry 0 % overall; keep the bar where it stopped.
@@ -86,19 +145,23 @@
       if (isFinal(e.stage)) {
         cancelling = false;
         readVersionAfter();
+        vehicle.updatesRevision++;
+        if (flashed) {
+          const t = flashed.target;
+          refreshSummary(t);
+          if (vehicle.selected === t) vehicle.revision++;
+        }
       }
       const text = e.message ?? e.stage;
-      const last = log[log.length - 1];
-      if (!last || last.text !== text || last.stage !== e.stage) {
-        log = [...log, { at: new Date().toLocaleTimeString(), stage: e.stage, text }];
-      }
+      const last = [...log].reverse().find((l) => !l.detail);
+      if (!last || last.text !== text || last.stage !== e.stage) addLog(e, text, false);
     });
   });
   onDestroy(() => unlisten?.());
 
   async function readVersionAfter() {
     const run = flashed;
-    if (!run) return;
+    if (!run || !checkVersion) return;
     const after = await api.softwareVersion(run.target).catch(() => null);
     if (flashed === run) {
       flashed = { ...run, after };
@@ -111,7 +174,13 @@
     if (p) packagePath = p;
   }
 
+  function requestStart() {
+    if (prefs.value?.flash.confirm ?? true) confirming = true;
+    else start();
+  }
+
   async function start() {
+    confirming = false;
     startError = null;
     flashed = { target: targetEntity.trim(), before: installedVersion };
     log = [];
@@ -127,7 +196,10 @@
         category: category.trim() || "updates",
         updateId: updateId.trim() || null,
         targetEntity: targetEntity.trim(),
+        updatesEntity: updatesOn.trim() ? parseEntity(updatesOn) : null,
         mode,
+        pollIntervalMs: prefs.value?.flash.pollMs ?? 1000,
+        phaseTimeoutSecs: prefs.value?.flash.phaseTimeoutSecs || null,
       });
     } catch (e) {
       current = null;
@@ -150,6 +222,13 @@
 
 <section class="flash">
   <div class="card">
+    <h2>Flash</h2>
+    {#if current}
+      <div class="run-summary">
+        <span class="mono">{packageName}</span><span class="arrow">→</span><span class="mono">{flashed?.target ?? targetEntity}</span>
+        <span class="muted">· {mode === "automated" ? "automated" : "prepare, then flash"}</span>
+      </div>
+    {:else}
     <div class="field">
       <span class="label">Package</span>
       <div class="file" class:empty={!packagePath}>
@@ -168,7 +247,7 @@
         <span class="label">Target ECU</span>
         <input placeholder="Component id, e.g. ecu1" list="flash-components" bind:value={targetEntity} disabled={running} />
         <datalist id="flash-components">
-          {#each components as c}<option value={c.id}>{c.name}</option>{/each}
+          {#each vehicle.components as c}<option value={c.id}>{c.name}</option>{/each}
         </datalist>
         <span class="hint">
           {#if installedVersion}Installed software <code>{installedVersion}</code>{:else}&nbsp;{/if}
@@ -210,9 +289,28 @@
           <span class="label">Update id</span>
           <input placeholder="automatic: file name + time" bind:value={updateId} disabled={running} />
         </label>
+        <label class="field grow">
+          <span class="label">Updates collection on</span>
+          <input placeholder="vehicle level, or e.g. apps/ota_manager" bind:value={updatesOn} disabled={running} />
+        </label>
       </div>
     {/if}
 
+    {/if}
+    {#if confirming}
+      <div class="confirm" role="alertdialog" aria-label="Confirm flashing">
+        <p>
+          Flash <strong>{packageName}</strong> to <strong>{targetEntity.trim()}</strong>{#if installedVersion}, which has <code>{installedVersion}</code> installed{/if}?
+          The ECU is reprogrammed; once flashing has started it cannot be stopped from here.
+        </p>
+        <div class="actions">
+          <button onclick={() => (confirming = false)}>Cancel</button>
+          <button class="primary" onclick={start}>Flash now</button>
+        </div>
+      </div>
+    {/if}
+
+    {#if !confirming}
     <div class="actions">
       {#if startError}<span class="error-text">{startError}</span>{/if}
       {#if running}
@@ -220,9 +318,10 @@
           {cancelling ? "Stopping…" : "Cancel"}
         </button>
       {:else}
-        <button class="primary" onclick={start} disabled={!canStart}>Start flashing</button>
+        <button class="primary" onclick={requestStart} disabled={!canStart}>Start flashing</button>
       {/if}
     </div>
+    {/if}
   </div>
 
   {#if current}
@@ -291,14 +390,29 @@
         </ul>
       {/if}
 
-      <details class="log">
-        <summary>Activity ({log.length})</summary>
-        <ul>
-          {#each log as entry}
-            <li class={entry.stage}><span class="tick"></span><span>{entry.text}</span><time>{entry.at}</time></li>
+      <div class="log">
+        <div class="log-head">
+          Activity ({shownLog.length})
+          <span class="log-tools">
+            <label class="toggle"><input type="checkbox" bind:checked={showDetails} /> Details</label>
+            <button class="mini" onclick={copyLog} disabled={log.length === 0}>{copied ? "Copied" : "Copy"}</button>
+          </span>
+        </div>
+        <ul bind:this={logEl}>
+          {#each shownLog as entry}
+            <li class={entry.stage} class:detail={entry.detail}>
+              <span class="tick"></span><span class="text">{entry.text}</span>
+              <time title={entry.at}>{entry.elapsed}</time>
+            </li>
           {/each}
         </ul>
-      </details>
+        {#if logFile}
+          <div class="log-file">
+            <span title={logFile}>Profiled to <span class="mono">{logFile.split(/[\\/]/).pop()}</span></span>
+            <button class="mini" onclick={() => api.revealLogFile()}>Show in folder</button>
+          </div>
+        {/if}
+      </div>
 
       {#if !running}
         <div class="actions"><button class="secondary" onclick={reset}>Done</button></div>
@@ -315,18 +429,23 @@
     --c-ok: var(--ok);
     --c-bad: var(--danger);
     --c-soft: var(--surface-2);
-    max-width: 780px;
     color: var(--c-fg);
     display: flex;
     flex-direction: column;
     gap: 16px;
   }
 
-  .card { display: flex; flex-direction: column; gap: 18px; }
+  .card { display: flex; flex-direction: column; gap: 16px; padding: 18px 20px; }
+  .confirm { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border-radius: 14px;
+    background: color-mix(in srgb, var(--accent) 12%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); }
+  .confirm p { margin: 0; font-size: 13px; }
+  .run-summary { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; margin-top: -6px; }
+  .run-summary .mono { font-weight: 600; }
   /* The night card swaps the palette; re-read it here. */
   .progress { gap: 16px; --c-fg: var(--text); --c-muted: var(--text-muted); --c-soft: var(--surface-2); }
   .progress > * { position: relative; z-index: 1; }
   .row { display: flex; gap: 16px; flex-wrap: wrap; align-items: flex-end; }
+  .row > .field { flex: 1 1 100%; }
   .grow { flex: 1 1 180px; }
   .field { display: flex; flex-direction: column; gap: 6px; }
   .label { font-size: 12.5px; font-weight: 500; color: var(--c-muted); }
@@ -348,11 +467,11 @@
   .actions button, .file button { height: 40px; padding: 0 20px; }
 
   .segmented {
-    display: inline-flex; padding: 3px; border-radius: 999px;
+    display: flex; padding: 3px; border-radius: 999px;
     background: var(--c-soft); border: 1px solid var(--glass-border);
   }
   .segmented button {
-    border: 0; height: 32px; padding: 0 14px; background: transparent; box-shadow: none;
+    flex: 1; white-space: nowrap; border: 0; height: 32px; padding: 0 14px; background: transparent; box-shadow: none;
     color: var(--c-muted); border-radius: 999px;
   }
   .segmented button:hover:not(:disabled) { background: transparent; box-shadow: none; color: var(--c-fg); }
@@ -432,7 +551,7 @@
   .ver-note { color: var(--c-muted); font-size: 12px; }
 
   .entities { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
-  .entities li { display: grid; grid-template-columns: 120px 1fr 80px; align-items: center; gap: 12px; font-size: 13px; }
+  .entities li { display: grid; grid-template-columns: 90px 1fr 70px; align-items: center; gap: 12px; font-size: 13px; }
   .ent-name { font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
   .ent-status { text-align: right; color: var(--c-muted); font-variant-numeric: tabular-nums; }
   .mini-bar { height: 6px; background: rgb(255 255 255 / 0.08); border-radius: 999px; overflow: hidden; }
@@ -441,8 +560,7 @@
   .mini-bar.failed div { background: var(--c-bad); }
 
   /* Activity, drawn as a timeline */
-  .log summary { cursor: pointer; font-size: 13px; color: var(--c-muted); }
-  .log ul { list-style: none; margin: 10px 0 0; padding: 0 0 0 4px; max-height: 200px; overflow: auto; font-size: 12.5px; }
+  .log ul { list-style: none; margin: 10px 0 0; padding: 0 0 0 4px; max-height: 420px; overflow: auto; font-size: 12.5px; }
   .log li { display: grid; grid-template-columns: 14px 1fr auto; gap: 10px; align-items: start; padding: 0 0 10px; position: relative; }
   .log li:not(:last-child)::before {
     content: ""; position: absolute; left: 4px; top: 12px; bottom: -2px; width: 1px; background: var(--border);
@@ -451,5 +569,13 @@
   .log li.completed .tick { background: var(--c-ok); opacity: 1; }
   .log li.failed .tick { background: var(--c-bad); opacity: 1; }
   .log li:not(:last-child) .tick { opacity: 0.45; }
-  .log time { color: var(--c-muted); font-variant-numeric: tabular-nums; }
+  .log time { color: var(--c-muted); font-variant-numeric: tabular-nums; font-family: var(--mono); font-size: 11px; }
+  .log-head { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--c-muted); }
+  .log-tools { margin-left: auto; display: flex; align-items: center; gap: 10px; }
+  .toggle { display: flex; align-items: center; gap: 5px; font-size: 12px; cursor: pointer; }
+  .toggle input { width: auto; height: auto; margin: 0; accent-color: var(--c-accent); }
+  .log-file { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11.5px; color: var(--c-muted); margin-top: 6px; }
+  .mini { height: 24px; padding: 0 10px; font-size: 11.5px; }
+  .log li.detail .text { font-family: var(--mono); font-size: 11px; color: var(--c-muted); word-break: break-all; }
+  .log li.detail .tick { width: 5px; height: 5px; margin: 7px 2px 0; opacity: 0.35; }
 </style>

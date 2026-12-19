@@ -1,0 +1,336 @@
+//! Settings shared by the desktop app (Settings window, Cmd+, / Ctrl+,) and
+//! the CLI (`fft-sovd config`, and defaults for its options). Stored as JSON
+//! in [`settings_file`]; unknown or missing keys fall back to defaults, so
+//! old files keep working.
+
+use std::fs;
+use std::io;
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// Environment variable that points at another settings file.
+pub const CONFIG_ENV: &str = "FFT_SOVD_CONFIG";
+
+/// `$FFT_SOVD_CONFIG` if set, else `settings.json` in [`crate::paths::config_dir`].
+#[must_use]
+pub fn settings_file() -> Option<PathBuf> {
+    match std::env::var_os(CONFIG_ENV) {
+        Some(p) if !p.is_empty() => Some(PathBuf::from(p)),
+        _ => crate::paths::config_dir().map(|d| d.join("settings.json")),
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Settings {
+    pub connection: ConnectionSettings,
+    pub flash: FlashSettings,
+    pub logging: LoggingSettings,
+    pub appearance: AppearanceSettings,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ConnectionSettings {
+    /// Server root (or versioned base URI) the app offers and the CLI uses.
+    pub url: String,
+    /// App: connect to `url` on launch.
+    pub auto_connect: bool,
+    /// App: store the last URL connected to as `url`.
+    pub remember_last_url: bool,
+    /// Request timeout in seconds.
+    pub timeout_secs: u64,
+    /// Bearer token sent with every request. Stored in plain text.
+    pub token: Option<String>,
+}
+
+impl Default for ConnectionSettings {
+    fn default() -> Self {
+        Self {
+            url: "http://127.0.0.1:7690/sovd".into(),
+            auto_connect: false,
+            remember_last_url: true,
+            timeout_secs: 30,
+            token: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum FlashModeSetting {
+    #[default]
+    Stepwise,
+    Automated,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct FlashSettings {
+    /// Entity whose bulk-data store receives packages, as `kind/id`.
+    pub upload_to: String,
+    /// Bulk-data category to upload into.
+    pub category: String,
+    /// Entity holding the `updates` collection, as `kind/id`; empty = vehicle level.
+    pub updates_on: String,
+    pub mode: FlashModeSetting,
+    /// Time between status polls, in milliseconds.
+    pub poll_ms: u64,
+    /// Give up on a phase after this many seconds; 0 = never.
+    pub phase_timeout_secs: u64,
+    /// App: ask before flashing.
+    pub confirm: bool,
+    /// Read `sw.version` before and after flashing.
+    pub check_version: bool,
+}
+
+impl Default for FlashSettings {
+    fn default() -> Self {
+        Self {
+            upload_to: "apps/update-example".into(),
+            category: "updates".into(),
+            updates_on: String::new(),
+            mode: FlashModeSetting::Stepwise,
+            poll_ms: 1000,
+            phase_timeout_secs: 0,
+            confirm: true,
+            check_version: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct LoggingSettings {
+    /// App: write the activity log.
+    pub enabled: bool,
+    /// Log file; empty = the default location.
+    pub path: String,
+    /// Include verbose detail lines (requests, hashes, status changes).
+    pub details: bool,
+    /// CLI: log every run without `--log-file`.
+    pub cli: bool,
+}
+
+impl Default for LoggingSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            path: String::new(),
+            details: true,
+            cli: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum Theme {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct AppearanceSettings {
+    pub theme: Theme,
+    /// App: show verbose lines in the flash activity by default.
+    pub show_details: bool,
+    /// App: read all data values when a component is selected.
+    pub auto_read_values: bool,
+}
+
+impl Default for AppearanceSettings {
+    fn default() -> Self {
+        Self {
+            theme: Theme::System,
+            show_details: true,
+            auto_read_values: true,
+        }
+    }
+}
+
+/// Settings errors, worded for people.
+#[derive(Debug, thiserror::Error)]
+pub enum SettingsError {
+    #[error("no settings directory on this system")]
+    NoConfigDir,
+    #[error("cannot read or write {path}: {source}")]
+    Io {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+    #[error("{path} is not valid settings JSON: {source}")]
+    Parse {
+        path: PathBuf,
+        #[source]
+        source: serde_json::Error,
+    },
+    #[error("unknown setting {0:?}; run `fft-sovd config show` for the keys")]
+    UnknownKey(String),
+    #[error("invalid value for {key}: {message}")]
+    InvalidValue { key: String, message: String },
+}
+
+impl Settings {
+    /// Reads [`settings_file`]; defaults if it does not exist.
+    ///
+    /// # Errors
+    /// The file exists but cannot be read or parsed.
+    pub fn load() -> Result<Self, SettingsError> {
+        let path = settings_file().ok_or(SettingsError::NoConfigDir)?;
+        Self::load_from(&path)
+    }
+
+    /// Reads `path`; defaults if it does not exist.
+    ///
+    /// # Errors
+    /// The file exists but cannot be read or parsed.
+    pub fn load_from(path: &std::path::Path) -> Result<Self, SettingsError> {
+        match fs::read_to_string(path) {
+            Ok(text) => serde_json::from_str(&text).map_err(|source| SettingsError::Parse {
+                path: path.to_owned(),
+                source,
+            }),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(source) => Err(SettingsError::Io {
+                path: path.to_owned(),
+                source,
+            }),
+        }
+    }
+
+    /// Writes [`settings_file`], creating its directory.
+    ///
+    /// # Errors
+    /// The file cannot be written.
+    pub fn save(&self) -> Result<PathBuf, SettingsError> {
+        let path = settings_file().ok_or(SettingsError::NoConfigDir)?;
+        self.save_to(&path)?;
+        Ok(path)
+    }
+
+    /// Writes `path`, creating its directory.
+    ///
+    /// # Errors
+    /// The file cannot be written.
+    pub fn save_to(&self, path: &std::path::Path) -> Result<(), SettingsError> {
+        let io_err = |source| SettingsError::Io {
+            path: path.to_owned(),
+            source,
+        };
+        if let Some(dir) = path.parent() {
+            fs::create_dir_all(dir).map_err(io_err)?;
+        }
+        let text = serde_json::to_string_pretty(self).unwrap_or_default();
+        fs::write(path, text + "\n").map_err(io_err)
+    }
+
+    /// Every key as `section.key` with its current value, in file order.
+    #[must_use]
+    pub fn entries(&self) -> Vec<(String, Value)> {
+        let mut out = Vec::new();
+        if let Ok(Value::Object(sections)) = serde_json::to_value(self) {
+            for (section, v) in sections {
+                if let Value::Object(keys) = v {
+                    for (k, v) in keys {
+                        out.push((format!("{section}.{k}"), v));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// The value of `section.key`.
+    ///
+    /// # Errors
+    /// Unknown key.
+    pub fn get(&self, key: &str) -> Result<Value, SettingsError> {
+        self.entries()
+            .into_iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v)
+            .ok_or_else(|| SettingsError::UnknownKey(key.to_owned()))
+    }
+
+    /// Sets `section.key` from text: JSON (`true`, `30`, `"x"`) or a bare
+    /// string. An empty text sets a token to none.
+    ///
+    /// # Errors
+    /// Unknown key, or a value of the wrong type.
+    pub fn set(&mut self, key: &str, text: &str) -> Result<(), SettingsError> {
+        let (section, name) = key
+            .split_once('.')
+            .ok_or_else(|| SettingsError::UnknownKey(key.to_owned()))?;
+        let current = self.get(key)?;
+        let value = match serde_json::from_str::<Value>(text) {
+            Ok(v) if !current.is_string() || v.is_string() => v,
+            _ if current.is_null() && text.is_empty() => Value::Null,
+            _ => Value::String(text.to_owned()),
+        };
+        let mut all = serde_json::to_value(&*self).unwrap_or_default();
+        if let Some(slot) = all.get_mut(section).and_then(|s| s.get_mut(name)) {
+            *slot = value;
+        }
+        *self = serde_json::from_value(all).map_err(|e| SettingsError::InvalidValue {
+            key: key.to_owned(),
+            message: e.to_string(),
+        })?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    #[test]
+    fn missing_file_and_missing_keys_mean_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        assert_eq!(Settings::load_from(&path).unwrap(), Settings::default());
+        fs::write(&path, r#"{"connection":{"timeoutSecs":5}}"#).unwrap();
+        let s = Settings::load_from(&path).unwrap();
+        assert_eq!(s.connection.timeout_secs, 5);
+        assert_eq!(s.connection.url, ConnectionSettings::default().url);
+        assert_eq!(s.flash, FlashSettings::default());
+    }
+
+    #[test]
+    fn saves_and_loads_round_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a/b/settings.json");
+        let mut s = Settings::default();
+        s.flash.mode = FlashModeSetting::Automated;
+        s.save_to(&path).unwrap();
+        assert_eq!(Settings::load_from(&path).unwrap(), s);
+    }
+
+    #[test]
+    fn get_and_set_by_dotted_key() {
+        let mut s = Settings::default();
+        s.set("connection.timeoutSecs", "12").unwrap();
+        s.set("connection.url", "http://ecu:7690/sovd").unwrap();
+        s.set("flash.mode", "automated").unwrap();
+        s.set("flash.confirm", "false").unwrap();
+        s.set("connection.token", "abc").unwrap();
+        s.set("flash.category", "42").unwrap(); // stays a string
+        assert_eq!(s.connection.timeout_secs, 12);
+        assert_eq!(s.connection.url, "http://ecu:7690/sovd");
+        assert_eq!(s.flash.mode, FlashModeSetting::Automated);
+        assert!(!s.flash.confirm);
+        assert_eq!(s.connection.token.as_deref(), Some("abc"));
+        assert_eq!(s.flash.category, "42");
+        assert_eq!(s.get("appearance.theme").unwrap(), "system");
+        assert!(s.set("nope.key", "1").is_err());
+        assert!(s.set("connection.timeoutSecs", "soon").is_err());
+        assert!(s.entries().iter().any(|(k, _)| k == "logging.cli"));
+    }
+}

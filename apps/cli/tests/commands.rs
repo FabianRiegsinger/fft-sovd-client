@@ -101,6 +101,191 @@ async fn data_read_prints_the_value() {
 }
 
 #[tokio::test]
+async fn data_values_reads_every_value_into_one_table() {
+    let s = server().await;
+    Mock::given(method("GET"))
+        .and(path("/sovd/v1/components/bcm/data"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "items": [
+            { "id": "sw.version", "name": "Software Version", "category": "identData" },
+            { "id": "voltage", "name": "Supply Voltage", "category": "currentData" },
+        ]})))
+        .mount(&s)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/sovd/v1/components/bcm/data/sw.version"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "id": "sw.version", "data": { "value": "4.2.0" } })),
+        )
+        .mount(&s)
+        .await;
+    // voltage has no mock: the server answers 404 and the row shows the error.
+    let out = fft_sovd(&s, &["data", "values", "components/bcm"]).await;
+    let lines: Vec<&str> = out.lines().collect();
+    assert!(lines[0].starts_with("ID"), "{out}");
+    assert!(
+        lines[1].starts_with("sw.version") && lines[1].ends_with("4.2.0"),
+        "{out}"
+    );
+    assert!(
+        lines[2].starts_with("voltage") && lines[2].contains("error:"),
+        "{out}"
+    );
+    let json_out = fft_sovd(&s, &["data", "values", "components/bcm", "--json"]).await;
+    let v: serde_json::Value = serde_json::from_str(&json_out).unwrap();
+    assert_eq!(v[0]["value"]["value"], "4.2.0");
+    assert!(v[1]["error"].is_string());
+}
+
+#[tokio::test]
+async fn overview_shows_version_and_fault_count_per_component() {
+    let s = server().await;
+    Mock::given(method("GET"))
+        .and(path("/sovd/v1/components"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "items": [
+            { "id": "bcm", "name": "Body Control Module", "href": "x" },
+            { "id": "gw", "name": "Gateway", "href": "y" },
+        ]})))
+        .mount(&s)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/sovd/v1/components/bcm/data/sw.version"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "id": "sw.version", "data": { "value": "4.2.0" } })),
+        )
+        .mount(&s)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/sovd/v1/components/bcm/faults"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "items": [
+            { "code": "P1", "fault_name": "One" },
+            { "code": "P2", "fault_name": "Two" },
+        ]})))
+        .mount(&s)
+        .await;
+    let out = fft_sovd(&s, &["overview", "--json"]).await;
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v[0]["swVersion"], "4.2.0");
+    assert_eq!(v[0]["faults"], 2);
+    assert!(
+        v[1]["swVersion"].is_null() && v[1]["faults"].is_null(),
+        "{out}"
+    );
+    let table = fft_sovd(&s, &["status"]).await;
+    assert!(
+        table.contains("2 components, 2 faults on 1 of them"),
+        "{table}"
+    );
+}
+
+#[tokio::test]
+async fn faults_clear_one_or_all() {
+    let s = server().await;
+    Mock::given(method("DELETE"))
+        .and(path("/sovd/v1/components/bcm/faults/B1001"))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&s)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/sovd/v1/components/bcm/faults"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "items": [
+            { "code": "B1001", "fault_name": "One" },
+            { "code": "B1A20", "fault_name": "Two" },
+        ]})))
+        .mount(&s)
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path("/sovd/v1/components/bcm/faults"))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&s)
+        .await;
+    assert_eq!(
+        fft_sovd(&s, &["faults", "clear", "components/bcm", "B1001"]).await,
+        "Cleared 1 fault on components/bcm: B1001\n"
+    );
+    let out = fft_sovd(
+        &s,
+        &["faults", "clear", "components/bcm", "--all", "--json"],
+    )
+    .await;
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v["cleared"], json!(["B1001", "B1A20"]));
+}
+
+#[tokio::test]
+async fn operations_run_sync_and_async() {
+    let s = server().await;
+    Mock::given(method("POST"))
+        .and(path(
+            "/sovd/v1/components/bcm/operations/ecuReset/executions",
+        ))
+        .and(wiremock::matchers::body_json(
+            json!({ "parameters": { "resetType": "hard" } }),
+        ))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "parameters": { "resetType": "hard" } })),
+        )
+        .mount(&s)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(
+            "/sovd/v1/components/bcm/operations/selfTest/executions",
+        ))
+        .respond_with(
+            ResponseTemplate::new(202).set_body_json(json!({ "id": "e1", "status": "running" })),
+        )
+        .mount(&s)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(
+            "/sovd/v1/components/bcm/operations/selfTest/executions/e1",
+        ))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(
+                json!({ "status": "completed", "parameters": { "result": "passed" } }),
+            ),
+        )
+        .mount(&s)
+        .await;
+    let out = fft_sovd(
+        &s,
+        &[
+            "operations",
+            "run",
+            "components/bcm",
+            "ecuReset",
+            "--param",
+            "resetType=hard",
+            "--json",
+        ],
+    )
+    .await;
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v["status"], "completed");
+    assert_eq!(v["parameters"]["resetType"], "hard");
+    let out = fft_sovd(
+        &s,
+        &[
+            "operations",
+            "run",
+            "components/bcm",
+            "selfTest",
+            "--poll-ms",
+            "50",
+            "--json",
+        ],
+    )
+    .await;
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v["execution"], "e1");
+    assert_eq!(v["parameters"]["result"], "passed");
+}
+
+#[tokio::test]
 async fn server_errors_surface_as_errors() {
     let s = server().await;
     Mock::given(method("GET"))
@@ -114,4 +299,105 @@ async fn server_errors_surface_as_errors() {
     let cli = Cli::try_parse_from(["fft-sovd", "-u", &url, "entity", "components/nope"]).unwrap();
     let err = run(&cli, &mut Vec::new()).await.unwrap_err();
     assert!(err.to_string().contains("no such entity"), "{err}");
+}
+
+#[tokio::test]
+async fn sw_version_reads_the_component_version() {
+    let s = server().await;
+    Mock::given(method("GET"))
+        .and(path("/sovd/v1/components/bcm/data/sw.version"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "id": "sw.version", "data": { "value": "2.4.1" } })),
+        )
+        .mount(&s)
+        .await;
+    assert_eq!(fft_sovd(&s, &["sw-version", "bcm"]).await, "2.4.1\n");
+    let out = fft_sovd(&s, &["sw-version", "components/bcm", "--json"]).await;
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v["swVersion"], "2.4.1");
+    // No sw.version resource: "unknown", not an error.
+    assert_eq!(fft_sovd(&s, &["sw-version", "tcu"]).await, "unknown\n");
+}
+
+#[tokio::test]
+async fn config_set_get_show_use_the_settings_file() {
+    let dir = std::env::temp_dir().join(format!("fft-sovd-config-{}", std::process::id()));
+    let file = dir.join("settings.json");
+    // The only test that touches FFT_SOVD_CONFIG.
+    std::env::set_var("FFT_SOVD_CONFIG", &file);
+    let run_cfg = |args: &[&str]| {
+        let mut argv = vec!["fft-sovd", "config"];
+        argv.extend_from_slice(args);
+        let cli = Cli::try_parse_from(argv).unwrap();
+        async move {
+            let mut out = Vec::new();
+            run(&cli, &mut out)
+                .await
+                .map(|()| String::from_utf8(out).unwrap())
+        }
+    };
+    assert_eq!(
+        run_cfg(&["path"]).await.unwrap().trim(),
+        file.display().to_string()
+    );
+    assert_eq!(
+        run_cfg(&["set", "connection.timeoutSecs", "9"])
+            .await
+            .unwrap(),
+        "connection.timeoutSecs = 9\n"
+    );
+    assert_eq!(
+        run_cfg(&["get", "connection.timeoutSecs"]).await.unwrap(),
+        "9\n"
+    );
+    assert!(run_cfg(&["show"]).await.unwrap().contains("flash.uploadTo"));
+    assert!(run_cfg(&["set", "nope", "1"]).await.is_err());
+    run_cfg(&["reset"]).await.unwrap();
+    assert_eq!(
+        run_cfg(&["get", "connection.timeoutSecs"]).await.unwrap(),
+        "30\n"
+    );
+    std::env::remove_var("FFT_SOVD_CONFIG");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn updates_list_and_prune() {
+    let s = server().await;
+    Mock::given(method("GET"))
+        .and(path("/sovd/v1/updates"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "items": ["a", "b"] })))
+        .mount(&s)
+        .await;
+    for (id, status) in [("a", "completed"), ("b", "inProgress")] {
+        Mock::given(method("GET"))
+            .and(path(format!("/sovd/v1/updates/{id}")))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({ "id": id, "update_name": "fw.bin", "size": 10 })),
+            )
+            .mount(&s)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(format!("/sovd/v1/updates/{id}/status")))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({ "phase": "execute", "status": status, "progress": 40 })),
+            )
+            .mount(&s)
+            .await;
+    }
+    Mock::given(method("DELETE"))
+        .and(path("/sovd/v1/updates/a"))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&s)
+        .await;
+
+    let list = fft_sovd(&s, &["--no-config", "updates", "list"]).await;
+    assert!(list.contains("execute completed"), "{list}");
+    assert!(list.contains("execute inProgress 40%"), "{list}");
+    let pruned = fft_sovd(&s, &["--no-config", "updates", "prune"]).await;
+    assert_eq!(pruned, "Deleted 1 finished update, 1 left\n");
 }

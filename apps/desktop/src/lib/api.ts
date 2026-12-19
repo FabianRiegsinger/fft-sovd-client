@@ -1,6 +1,7 @@
 // Typed wrappers around Tauri commands. Every backend call goes through here.
+// Each call has a CLI twin, named in its comment.
 import { invoke } from "@tauri-apps/api/core";
-import type { FlashPlan } from "./flash";
+import type { EntityKind, EntityRef, FlashPlan } from "./flash";
 
 export type CommandError =
   | { kind: "not_connected"; message?: undefined }
@@ -9,11 +10,97 @@ export type CommandError =
 export interface ConnectionInfo {
   base_url: string;
   version_info: unknown;
+  capabilities: Record<string, unknown> | null;
 }
 
 export interface Component {
   id: string;
   name: string;
+  href?: string;
+  tags?: string[];
+}
+
+export interface EntityDetails {
+  id: string;
+  name: string;
+  variant?: Record<string, unknown>;
+  [collection: string]: unknown;
+}
+
+export interface DataMeta {
+  id: string;
+  name: string;
+  category: string;
+  groups?: string[];
+  tags?: string[];
+}
+
+/** One row of `fft-sovd data values`: metadata plus the value or why it failed. */
+export interface DataEntry extends DataMeta {
+  value?: unknown;
+  error?: string;
+}
+
+export interface OperationSummary {
+  id: string;
+  name: string;
+  proximity_proof_required: boolean;
+  asynchronous_execution: boolean;
+}
+
+export type Started = { kind: "done"; parameters?: unknown } | { kind: "running"; id: string };
+
+export interface ExecutionStatus {
+  status: string;
+  capability?: string;
+  parameters?: unknown;
+  error?: { path?: string; error?: { message?: string } }[];
+}
+
+/** `key=value, key2=3` or a JSON object, like `--param`/`--params` in the CLI. */
+export function parseParameters(text: string): unknown {
+  const t = text.trim();
+  if (!t) return null;
+  if (t.startsWith("{")) return JSON.parse(t);
+  const out: Record<string, unknown> = {};
+  for (const part of t.split(/[,\s]+/).filter(Boolean)) {
+    const i = part.indexOf("=");
+    if (i <= 0) throw new Error(`expected key=value, got "${part}"`);
+    const v = part.slice(i + 1);
+    try {
+      out[part.slice(0, i)] = JSON.parse(v);
+    } catch {
+      out[part.slice(0, i)] = v;
+    }
+  }
+  return out;
+}
+
+export interface DataValue {
+  id: string;
+  data: unknown;
+  errors?: { path: string; error?: { message: string } }[];
+}
+
+export interface Fault {
+  code: string;
+  display_code?: string;
+  fault_name: string;
+  severity?: number;
+  scope?: string;
+  status?: Record<string, unknown>;
+  symptom?: string;
+}
+
+export interface FaultDetail {
+  item: Fault;
+  environment_data?: unknown;
+}
+
+export interface UpdateSummary {
+  id: string;
+  detail: { update_name: string; size: number; updated_components?: string[] | null } | null;
+  status: { phase: "prepare" | "execute"; status: string; progress?: number | null; step?: string | null } | null;
 }
 
 export function errorText(e: unknown): string {
@@ -24,16 +111,95 @@ export function errorText(e: unknown): string {
   return String(e);
 }
 
+export const component = (id: string): EntityRef => ({ kind: "component", id });
+
+/** Entity from a SOVD href, e.g. `.../v1/apps/engine_control` -> app engine_control. */
+export function refFromHref(href: string | undefined | null): EntityRef | null {
+  const m = /\/(components|apps|areas|functions)\/([^/?#]+)\/?$/.exec(href ?? "");
+  if (!m) return null;
+  const kind = ({ components: "component", apps: "app", areas: "area", functions: "function" } as const)[
+    m[1] as "components" | "apps" | "areas" | "functions"
+  ];
+  return { kind, id: decodeURIComponent(m[2]) };
+}
+
 export const api = {
+  /** `fft-sovd info`. `url` is the server root or the versioned base URI. */
   connect: (baseUrl: string) => invoke<ConnectionInfo>("connect", { baseUrl }),
   disconnect: () => invoke<void>("disconnect"),
   connectionStatus: () => invoke<boolean>("connection_status"),
+  /** `fft-sovd list components` */
   listComponents: () => invoke<Component[]>("list_components"),
-  /** Starts flashing in the background; progress arrives as events (see flash.ts). */
+  /** `fft-sovd list components|apps|areas` */
+  listEntities: (kind: EntityKind) => invoke<Component[]>("list_entities", { kind }),
+  /** `fft-sovd children ENTITY subcomponents|hosts|contains` */
+  listChildren: (entity: EntityRef, relation: "subcomponents" | "hosts" | "contains") =>
+    invoke<Component[]>("list_children", { entity, relation }),
+  /** `fft-sovd entity ENTITY` */
+  entityDetails: (entity: EntityRef) => invoke<EntityDetails>("entity_details", { entity }),
+  /** `fft-sovd data list ENTITY` */
+  listData: (entity: EntityRef) => invoke<DataMeta[]>("list_data", { entity }),
+  /** `fft-sovd data read ENTITY ID` */
+  readData: (entity: EntityRef, id: string) => invoke<DataValue>("read_data", { entity, id }),
+  /** `fft-sovd data values ENTITY`; `live` reads are kept out of the activity log. */
+  readValues: (entity: EntityRef, live = false) => invoke<DataEntry[]>("read_values", { entity, live }),
+  /** `fft-sovd faults list ENTITY` */
+  listFaults: (entity: EntityRef) => invoke<Fault[]>("list_faults", { entity }),
+  /** `fft-sovd faults clear ENTITY CODE...` (all when `codes` is empty); returns the cleared codes. */
+  clearFaults: (entity: EntityRef, codes: string[]) => invoke<string[]>("clear_faults", { entity, codes }),
+  /** `fft-sovd operations list ENTITY` */
+  listOperations: (entity: EntityRef) => invoke<OperationSummary[]>("list_operations", { entity }),
+  /** `fft-sovd operations run ENTITY ID --no-wait` */
+  startOperation: (entity: EntityRef, id: string, parameters: unknown) =>
+    invoke<Started>("start_operation", { entity, id, parameters }),
+  /** `fft-sovd operations status ENTITY ID EXEC` */
+  operationStatus: (entity: EntityRef, id: string, execution: string) =>
+    invoke<ExecutionStatus>("operation_status", { entity, id, execution }),
+  /** `fft-sovd operations stop ENTITY ID EXEC` */
+  stopOperation: (entity: EntityRef, id: string, execution: string) =>
+    invoke<void>("stop_operation", { entity, id, execution }),
+  /** `fft-sovd faults get ENTITY CODE` */
+  getFault: (entity: EntityRef, code: string) => invoke<FaultDetail>("get_fault", { entity, code }),
+  /** `fft-sovd flash`. Starts in the background; progress arrives as events (see flash.ts). */
   flashStart: (plan: FlashPlan) => invoke<void>("flash_start", { plan }),
-  /** Stops following the running flash. The server may still finish it. */
+  /** Stops following the running flash (Ctrl-C in the CLI). The server may still finish it. */
   flashCancel: () => invoke<void>("flash_cancel"),
-  /** The component's installed software version (`sw.version`), or null if it has none. */
+  /** `fft-sovd sw-version COMPONENT`: `sw.version`, or null if it has none. */
+  /** `fft-sovd snapshot ENTITY -o PATH`: everything about the entity as JSON. */
+  saveSnapshot: (entity: EntityRef, path: string) => invoke<string>("save_snapshot", { entity, path }),
+  /** `fft-sovd updates list [--on ENTITY]` */
+  listUpdates: (on: EntityRef | null) => invoke<UpdateSummary[]>("list_updates", { on }),
+  /** `fft-sovd updates delete ID` */
+  deleteUpdate: (on: EntityRef | null, id: string) => invoke<void>("delete_update", { on, id }),
+  /** `fft-sovd updates prune`: deletes completed and failed updates, returns their ids. */
+  pruneUpdates: (on: EntityRef | null) => invoke<string[]>("prune_updates", { on }),
+  /** Where the activity log goes (`--log-file` in the CLI), or null if off. */
+  logFilePath: () => invoke<string | null>("log_file_path"),
+  /** Shows the activity log in Finder / the file manager. */
+  revealLogFile: () => invoke<void>("reveal_log_file"),
   softwareVersion: (component: string) =>
     invoke<string | null>("component_software_version", { component }),
 };
+
+/** Value of a data resource as one short line: `{"value": x}` reads as x. */
+export function valueText(data: unknown): string {
+  if (data === null || data === undefined) return "";
+  if (typeof data === "object" && !Array.isArray(data)) {
+    const o = data as Record<string, unknown>;
+    const keys = Object.keys(o);
+    if (keys.length === 1) return valueText(o[keys[0]]);
+  }
+  if (Array.isArray(data) && data.every((x) => typeof x !== "object" || x === null)) {
+    return data.map((x) => valueText(x)).join(", ");
+  }
+  if (typeof data === "string") return data;
+  if (typeof data === "number" || typeof data === "boolean") return String(data);
+  return JSON.stringify(data);
+}
+
+/** 300000 -> "293 KB" */
+export function formatSize(n: number): string {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
+  return `${(n / 1024 / 1024).toFixed(1)} MB`;
+}

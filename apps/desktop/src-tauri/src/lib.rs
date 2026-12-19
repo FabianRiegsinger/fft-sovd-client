@@ -11,6 +11,31 @@ mod commands;
 mod error;
 mod state;
 
+use tauri::menu::{Menu, MenuItem, MenuItemKind, PredefinedMenuItem};
+use tauri::{AppHandle, Emitter, Runtime};
+
+/// Event that opens the Settings window in the frontend.
+pub const OPEN_SETTINGS_EVENT: &str = "app://open-settings";
+const SETTINGS_MENU_ID: &str = "settings";
+
+/// The standard menu with "Settings…" (Cmd+,) after "About" in the app menu,
+/// where macOS users look for it. Other platforms have no menu bar; the
+/// frontend opens Settings on Ctrl+, and from the gear button.
+fn macos_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
+    let menu = Menu::default(app)?;
+    let settings = MenuItem::with_id(
+        app,
+        SETTINGS_MENU_ID,
+        "Settings…",
+        true,
+        Some("CmdOrCtrl+,"),
+    )?;
+    if let Some(MenuItemKind::Submenu(app_menu)) = menu.items()?.into_iter().next() {
+        app_menu.insert_items(&[&PredefinedMenuItem::separator(app)?, &settings], 1)?;
+    }
+    Ok(menu)
+}
+
 /// Starts the desktop app.
 ///
 /// # Panics
@@ -19,16 +44,50 @@ mod state;
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
         .manage(state::AppState::default())
+        .setup(|app| {
+            if cfg!(target_os = "macos") {
+                app.set_menu(macos_menu(app.handle())?)?;
+            }
+            Ok(())
+        })
+        .on_menu_event(|app, event| {
+            if event.id() == SETTINGS_MENU_ID {
+                let _ = app.emit(OPEN_SETTINGS_EVENT, ());
+            }
+        })
         .manage(commands::flash::FlashState::default())
         .invoke_handler(tauri::generate_handler![
             commands::connection::connect,
             commands::connection::disconnect,
             commands::connection::connection_status,
+            commands::connection::log_file_path,
+            commands::connection::reveal_log_file,
             commands::entities::list_components,
+            commands::entities::list_entities,
+            commands::entities::entity_details,
+            commands::entities::list_data,
+            commands::entities::read_data,
+            commands::entities::read_values,
+            commands::entities::list_faults,
+            commands::entities::get_fault,
+            commands::entities::clear_faults,
+            commands::operations::list_operations,
+            commands::operations::start_operation,
+            commands::operations::operation_status,
+            commands::operations::stop_operation,
+            commands::entities::save_snapshot,
+            commands::entities::list_children,
             commands::flash::flash_start,
             commands::flash::flash_cancel,
             commands::flash::component_software_version,
+            commands::updates::list_updates,
+            commands::updates::delete_update,
+            commands::updates::prune_updates,
+            commands::settings::get_settings,
+            commands::settings::save_settings,
+            commands::settings::reset_settings,
         ])
         .run(tauri::generate_context!())
         .expect("error while running fft-sovd-client");
