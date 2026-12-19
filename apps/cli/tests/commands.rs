@@ -138,6 +138,48 @@ async fn data_values_reads_every_value_into_one_table() {
 }
 
 #[tokio::test]
+async fn overview_shows_version_and_fault_count_per_component() {
+    let s = server().await;
+    Mock::given(method("GET"))
+        .and(path("/sovd/v1/components"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "items": [
+            { "id": "bcm", "name": "Body Control Module", "href": "x" },
+            { "id": "gw", "name": "Gateway", "href": "y" },
+        ]})))
+        .mount(&s)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/sovd/v1/components/bcm/data/sw.version"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "id": "sw.version", "data": { "value": "4.2.0" } })),
+        )
+        .mount(&s)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/sovd/v1/components/bcm/faults"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "items": [
+            { "code": "P1", "fault_name": "One" },
+            { "code": "P2", "fault_name": "Two" },
+        ]})))
+        .mount(&s)
+        .await;
+    let out = fft_sovd(&s, &["overview", "--json"]).await;
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v[0]["swVersion"], "4.2.0");
+    assert_eq!(v[0]["faults"], 2);
+    assert!(
+        v[1]["swVersion"].is_null() && v[1]["faults"].is_null(),
+        "{out}"
+    );
+    let table = fft_sovd(&s, &["status"]).await;
+    assert!(
+        table.contains("2 components, 2 faults on 1 of them"),
+        "{table}"
+    );
+}
+
+#[tokio::test]
 async fn server_errors_surface_as_errors() {
     let s = server().await;
     Mock::given(method("GET"))

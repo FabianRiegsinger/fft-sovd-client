@@ -78,6 +78,7 @@ Entities are written as `kind/id[/sub...]`, with kind `components`, `apps`,
 | Command | What it does |
 | --- | --- |
 | `fft-sovd info` | SOVD versions and top-level collections the server offers |
+| `fft-sovd overview` (alias `status`) | Every component with its software version and fault count (the app's component list and fault total) |
 | `fft-sovd list components\|apps\|areas [--tag T]` | List entities of one kind |
 | `fft-sovd entity ENTITY` | What one entity offers (data, faults, updates, ...) |
 | `fft-sovd children ENTITY [subcomponents\|hosts\|contains]` | Direct children of an entity |
@@ -104,6 +105,7 @@ fft-sovd info
 fft-sovd list components
 fft-sovd entity components/bcm
 fft-sovd data list components/bcm --category identData
+fft-sovd overview
 fft-sovd data read components/bcm sw.version
 fft-sovd data values components/ecu --watch
 fft-sovd faults list components/bcm --status state=active --json
@@ -226,6 +228,7 @@ About the tool:
   - `fft-sovd list components|apps|areas --json` -> array of {id, name, href, tags?}
   - `fft-sovd entity <entity> --json` -> the entity's capabilities
   - `fft-sovd data list <entity> [--category identData|currentData|storedData|sysInfo] --json`
+  - `fft-sovd overview --json` -> [{id, name, swVersion, faults}] (null = not reported / no faults resource)
   - `fft-sovd data read <entity> <data-id> --json` -> {id, data, errors?}
   - `fft-sovd data values <entity> --json` -> [{id, name, category, value?, error?}] (with `--watch`: one compact array per line)
   - `fft-sovd faults list <entity> [--status state=active] --json`
