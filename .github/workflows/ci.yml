@@ -164,7 +164,8 @@ jobs:
           cp "$bundle"/dmg/*.dmg dist/
           # Zipped .app for people who prefer to skip the disk image.
           app=$(ls -d "$bundle"/macos/*.app)
-          ditto -c -k --keepParent "$app" "dist/$(basename "$app" .app)_universal.app.zip"
+          version=$(jq -r .version apps/desktop/src-tauri/tauri.conf.json)
+          ditto -c -k --keepParent "$app" "dist/$(basename "$app" .app)_${version}_universal.app.zip"
           ls -l dist
       - uses: actions/upload-artifact@v4
         with:
