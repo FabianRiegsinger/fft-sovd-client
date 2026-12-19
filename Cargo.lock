@@ -1124,6 +1124,7 @@ name = "fft-core"
 version = "0.1.0"
 dependencies = [
  "dirs",
+ "futures-util",
  "serde",
  "serde_json",
  "sovd-client",

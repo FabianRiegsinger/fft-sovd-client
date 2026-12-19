@@ -11,7 +11,8 @@ fn path(e: &EntityRef) -> String {
     e.segments().join("/")
 }
 
-use crate::{error::CommandResult, state::AppState};
+use crate::error::{CommandError, CommandResult};
+use crate::state::AppState;
 
 /// `fft-sovd list components`
 #[tauri::command]
@@ -113,5 +114,30 @@ pub async fn get_fault(
         .track("faults get", &format!("{} {code}", path(&entity)), async {
             Ok(state.client().await?.get_fault(&entity, &code).await?)
         })
+        .await
+}
+
+/// `fft-sovd snapshot ENTITY -o PATH`: writes everything about the entity
+/// as one JSON document and returns the path.
+#[tauri::command]
+pub async fn save_snapshot(
+    state: State<'_, AppState>,
+    entity: EntityRef,
+    path: String,
+) -> CommandResult<String> {
+    state
+        .track(
+            "snapshot",
+            &format!("{} -> {path}", self::path(&entity)),
+            async {
+                let client = state.client().await?;
+                let tool = concat!("fft-sovd-client ", env!("CARGO_PKG_VERSION"));
+                let snap = fft_core::snapshot::take(&client, &entity, tool).await?;
+                let text = serde_json::to_string_pretty(&snap).unwrap_or_default();
+                std::fs::write(&path, text + "\n")
+                    .map_err(|e| CommandError::Sovd(format!("cannot write {path}: {e}")))?;
+                Ok(path.clone())
+            },
+        )
         .await
 }

@@ -95,6 +95,8 @@ export const api = {
   /** Stops following the running flash (Ctrl-C in the CLI). The server may still finish it. */
   flashCancel: () => invoke<void>("flash_cancel"),
   /** `fft-sovd sw-version COMPONENT`: `sw.version`, or null if it has none. */
+  /** `fft-sovd snapshot ENTITY -o PATH`: everything about the entity as JSON. */
+  saveSnapshot: (entity: EntityRef, path: string) => invoke<string>("save_snapshot", { entity, path }),
   /** `fft-sovd updates list [--on ENTITY]` */
   listUpdates: (on: EntityRef | null) => invoke<UpdateSummary[]>("list_updates", { on }),
   /** `fft-sovd updates delete ID` */

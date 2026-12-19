@@ -213,6 +213,22 @@ after flashing. Prints \"unknown\" (or null with --json) if the component has no
         /// Component id (bcm) or entity path (components/bcm).
         entity: ComponentArg,
     },
+    /// Save everything about one entity (offers, software version, all data
+    /// values, all faults) as one JSON document.
+    #[command(
+        long_about = "Save everything about one entity as one JSON document: what it offers, its \
+software version, every data value (a value that cannot be read is recorded with its \
+error) and every fault. The desktop app's Export button writes the same format. Use it to \
+attach an ECU's state to a report, or to compare before and after flashing.",
+        after_help = "Examples:\n  fft-sovd snapshot components/bcm > bcm.json\n  fft-sovd snapshot bcm -o reports/\n  fft-sovd snapshot bcm | jq '.data[] | {id, value}'"
+    )]
+    Snapshot {
+        /// Component id (bcm) or entity path (components/bcm).
+        entity: ComponentArg,
+        /// Write to this file, or into this directory as <id>-<time>.json.
+        #[arg(long, short = 'o')]
+        output: Option<PathBuf>,
+    },
     /// Read data resources: list them or read one value.
     #[command(subcommand)]
     Data(DataCmd),
@@ -613,6 +629,7 @@ impl Command {
             }
             Self::Flash(f) => ("flash", format!("{} -> {}", f.package.display(), f.target)),
             Self::Config(_) => ("config", String::new()),
+            Self::Snapshot { entity, .. } => ("snapshot", path(&entity.0)),
             Self::Updates(u) => match u {
                 UpdatesCmd::List { .. } => ("updates list", String::new()),
                 UpdatesCmd::Show { id, .. } => ("updates show", id.clone()),
@@ -706,8 +723,45 @@ async fn run_command(
             flash::run(&client, args, settings, json, cli.verbose, log, out).await?;
         }
         Command::Config(cmd) => config::run(cmd, json, out)?,
+        Command::Snapshot { entity, output } => {
+            run_snapshot(&client, &entity.0, output.as_deref(), json, out).await?;
+        }
         Command::Updates(cmd) => updates::run(&client, cmd, settings, json, out).await?,
     }
+    Ok(())
+}
+
+/// `fft-sovd snapshot`: one JSON document about `entity`, to stdout or a file.
+async fn run_snapshot(
+    client: &SovdClient,
+    entity: &EntityRef,
+    output: Option<&std::path::Path>,
+    json: bool,
+    out: &mut impl Write,
+) -> Result<(), CliError> {
+    let tool = concat!("fft-sovd ", env!("CARGO_PKG_VERSION"));
+    let snap = fft_core::snapshot::take(client, entity, tool).await?;
+    let Some(p) = output else {
+        return emit_json(out, &snap);
+    };
+    let file = if p.is_dir() {
+        p.join(fft_core::snapshot::file_name(&snap))
+    } else {
+        p.to_path_buf()
+    };
+    let text = serde_json::to_string_pretty(&snap)?;
+    std::fs::write(&file, text + "\n")?;
+    if json {
+        return emit_json(out, &serde_json::json!({ "file": file }));
+    }
+    writeln!(
+        out,
+        "Saved {} ({} data values, {} faults) to {}",
+        snap.entity,
+        snap.data.len(),
+        snap.faults.as_ref().map_or(0, Vec::len),
+        file.display()
+    )?;
     Ok(())
 }
 

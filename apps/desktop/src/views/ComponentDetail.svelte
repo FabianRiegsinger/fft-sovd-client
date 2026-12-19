@@ -83,6 +83,26 @@
     readAt = new Date().toLocaleTimeString();
   }
 
+  let exported = $state<string | null>(null);
+  async function exportSnapshot() {
+    const id = vehicle.selected;
+    if (!id) return;
+    const { save } = await import("@tauri-apps/plugin-dialog");
+    const stamp = new Date().toISOString().slice(0, 19).replace(/[-:]/g, "");
+    const path = await save({
+      title: "Export component snapshot",
+      defaultPath: `${id}-${stamp}Z.json`,
+      filters: [{ name: "JSON", extensions: ["json"] }],
+    });
+    if (!path) return;
+    try {
+      exported = await api.saveSnapshot(component(id), path);
+      setTimeout(() => (exported = null), 4000);
+    } catch (e) {
+      error = errorText(e);
+    }
+  }
+
   async function toggleFault(code: string) {
     openFault = openFault === code ? null : code;
     if (!openFault || faultDetail[code] || !vehicle.selected) return;
@@ -111,9 +131,14 @@
           <h1>{details?.name ?? summary?.name ?? vehicle.selected}</h1>
           <p class="mono muted">components/{vehicle.selected}</p>
         </div>
-        <button onclick={() => vehicle.selected && load(vehicle.selected)} disabled={loading}>
-          {loading ? "Reading…" : "Refresh"}
-        </button>
+        <div class="head-actions">
+          <button onclick={exportSnapshot} disabled={loading || !details} title="Save offers, software version, all data values and faults as JSON (fft-sovd snapshot)">
+            {exported ? "Saved" : "Export"}
+          </button>
+          <button onclick={() => vehicle.selected && load(vehicle.selected)} disabled={loading}>
+            {loading ? "Reading…" : "Refresh"}
+          </button>
+        </div>
       </div>
       <div class="facts">
         <div><span class="k">Software</span><span class="v mono">{summary?.version ?? "unknown"}</span></div>
@@ -207,6 +232,7 @@
   .title { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
   .title h1 { font-size: 22px; }
   .title p { margin: 2px 0 0; }
+  .head-actions { display: flex; gap: 8px; }
   .facts { display: flex; flex-wrap: wrap; gap: 8px 26px; margin-top: 14px; }
   .facts > div { display: flex; flex-direction: column; }
   .k { font-size: 11px; color: var(--text-muted); }

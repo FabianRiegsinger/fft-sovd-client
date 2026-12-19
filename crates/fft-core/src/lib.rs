@@ -5,3 +5,4 @@
 pub mod activity;
 pub mod paths;
 pub mod settings;
+pub mod snapshot;
