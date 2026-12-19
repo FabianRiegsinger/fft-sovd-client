@@ -66,7 +66,7 @@ pub struct ConnectionSettings {
     /// [`Settings::save_secure`] it moves to the system keyring and this
     /// holds a reference such as `keyring:default`.
     pub token: Option<String>,
-    /// Keep tokens in the macOS Keychain / Linux keyring instead of this file.
+    /// Keep tokens in the macOS Keychain / Linux keyring / Windows Credential Manager instead of this file.
     pub keyring: bool,
 }
 

@@ -47,19 +47,33 @@ Then `cd apps/desktop && npm ci && npx tauri build` produces a `.deb` and an
 AppImage under `target/release/bundle/`. Linux bundle settings live in
 `apps/desktop/src-tauri/tauri.linux.conf.json`.
 
-The CLI builds as a static binary with no library dependencies:
+The CLI builds as a static binary with no library dependencies;
+`apps/cli/generate-assets.sh` then writes the man pages and completions that
+go into its zip:
 
 ```sh
 rustup target add x86_64-unknown-linux-musl && sudo apt-get install -y musl-tools
 cargo build --release -p fft-sovd-cli --target x86_64-unknown-linux-musl
-cargo install cargo-deb && cargo deb -p fft-sovd-cli --target x86_64-unknown-linux-musl --no-build
+apps/cli/generate-assets.sh target/x86_64-unknown-linux-musl/release/fft-sovd
 ```
 
+## Windows 10/11
+
+Install the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/#windows)
+(Microsoft C++ Build Tools, WebView2 ships with Windows 11), then
+`cd apps\desktop && npm ci && npx tauri build --bundles nsis` produces
+`target\release\bundle\nsis\fft-sovd-client_<version>_x64-setup.exe`. The CLI
+is `cargo build --release -p fft-sovd-cli`; CI adds
+`RUSTFLAGS=-C target-feature=+crt-static` so `fft-sovd.exe` needs no VC++
+runtime. Tokens go to the Windows Credential Manager.
+
 CI (`.github/workflows/ci.yml`) builds the Linux packages on Ubuntu 22.04, so
-they use glibc 2.35 and install on 22.04, 24.04 and later, and builds universal
-(Apple silicon + Intel), unsigned macOS bundles on `macos-latest`. Each run uploads
-the CLI tarballs and `.deb`, the desktop `.deb`, AppImage, `.dmg` and zipped
-`.app` as workflow artifacts.
+they use glibc 2.35 and install on 22.04, 24.04 and later, builds universal
+(Apple silicon + Intel), unsigned macOS bundles on `macos-latest`, and builds
+the unsigned Windows installer on `windows-latest`, where it also runs clippy
+and the tests. Each run uploads the CLI zips (Linux, macOS, Windows), the
+desktop `.deb`, AppImage, `.dmg`, zipped `.app` and Windows `-setup.exe` as
+workflow artifacts.
 
 ### Releases
 

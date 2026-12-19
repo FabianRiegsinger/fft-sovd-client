@@ -10,7 +10,8 @@ Integrate the `fft-sovd` command line tool into this application so it can
 read diagnostics from and flash ECUs over SOVD (ISO 17978).
 
 About the tool:
-- `fft-sovd` is a standalone binary (Linux x86_64 static build, .deb, or built
+- `fft-sovd` is a standalone binary (release zips for Linux x86_64, macOS and
+  Windows at https://github.com/FabianRiegsinger/fft-sovd-client/releases, or built
   from https://github.com/FabianRiegsinger/fft-sovd-client with
   `cargo build --release -p fft-sovd-cli`). Do not reimplement SOVD; call the binary.
 - Server URL comes from `--url` or the env var FFT_SOVD_URL

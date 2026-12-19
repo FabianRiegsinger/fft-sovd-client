@@ -30,18 +30,3 @@ clap_mangen = "0.3"
 [dev-dependencies]
 wiremock = "0.6"
 
-# Debian package metadata for `cargo deb -p fft-sovd-cli`.
-[package.metadata.deb]
-name = "fft-sovd-cli"
-maintainer = "Fabian Riegsinger"
-section = "utils"
-priority = "optional"
-extended-description = "Command line SOVD (ISO 17978) client. Talks to Eclipse OpenSOVD gateways and other SOVD servers without a desktop session."
-# Run generate-assets.sh first: it writes the man pages and completions below.
-assets = [
-    ["target/release/fft-sovd", "usr/bin/", "755"],
-    ["generated/man/*.1", "usr/share/man/man1/", "644"],
-    ["generated/completions/fft-sovd.bash", "usr/share/bash-completion/completions/fft-sovd", "644"],
-    ["generated/completions/_fft-sovd", "usr/share/zsh/vendor-completions/_fft-sovd", "644"],
-    ["generated/completions/fft-sovd.fish", "usr/share/fish/vendor_completions.d/fft-sovd.fish", "644"],
-]

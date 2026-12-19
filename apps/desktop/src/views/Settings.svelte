@@ -4,7 +4,11 @@
   import { parseEntity, prefs, resetSettings, saveSettings, type Settings } from "../lib/settings.svelte";
   import TokenField from "./TokenField.svelte";
 
-  const storeName = navigator.platform.startsWith("Mac") ? "macOS Keychain" : "system keyring";
+  const storeName = navigator.platform.startsWith("Mac")
+    ? "macOS Keychain"
+    : navigator.platform.startsWith("Win")
+      ? "Windows Credential Manager"
+      : "system keyring";
 
   let draft = $state<Settings | null>(prefs.value ? structuredClone($state.snapshot(prefs.value)) : null);
   if (draft) draft.servers ??= [];
