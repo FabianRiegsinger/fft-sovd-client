@@ -4,6 +4,7 @@
 
 pub mod activity;
 pub mod faults;
+pub mod operations;
 pub mod paths;
 pub mod settings;
 pub mod snapshot;

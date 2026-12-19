@@ -8,6 +8,7 @@
   import type { EntityKind, EntityRef } from "../lib/flash";
   import { refreshSummary, select, selectedRef, vehicle } from "../lib/connection.svelte";
   import { prefs } from "../lib/settings.svelte";
+  import Operations from "./Operations.svelte";
 
   // Resource collections as the server names them in an entity's body.
   const COLLECTIONS = [
@@ -38,6 +39,7 @@
   const offers = $derived(details ? COLLECTIONS.filter((k) => typeof details?.[k] === "string") : []);
   const hasData = $derived(offers.includes("data"));
   const hasFaults = $derived(offers.includes("faults"));
+  const hasOperations = $derived(offers.includes("operations"));
   const groups = $derived.by(() => {
     const by = new Map<string, DataMeta[]>();
     for (const d of data) by.set(d.category, [...(by.get(d.category) ?? []), d]);
@@ -288,6 +290,11 @@
         </table>
       {/if}
     </div>
+    {/if}
+
+    {#if hasOperations && details}
+      {@const ref = selectedRef()}
+      {#if ref}<Operations entity={ref} />{/if}
     {/if}
 
     {#if hasFaults || loading}

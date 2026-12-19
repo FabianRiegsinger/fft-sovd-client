@@ -431,6 +431,15 @@ impl SovdClient {
         &self,
         req: reqwest::RequestBuilder,
     ) -> Result<T> {
+        Ok(self.send_json_status(req).await?.1)
+    }
+
+    /// Like [`SovdClient::send_json`], also returning the success status
+    /// (e.g. to tell `200` from `202 Accepted`).
+    pub(crate) async fn send_json_status<T: DeserializeOwned>(
+        &self,
+        req: reqwest::RequestBuilder,
+    ) -> Result<(reqwest::StatusCode, T)> {
         let resp = req.send().await.map_err(|e| self.transport(e))?;
         let status = resp.status();
         let url = resp.url().to_string();
@@ -444,7 +453,9 @@ impl SovdClient {
                 .then(|| String::from_utf8_lossy(&bytes).into_owned());
             return Err(Error::Status { status, body, raw });
         }
-        serde_json::from_slice(&bytes).map_err(|source| Error::Decode { url, source })
+        serde_json::from_slice(&bytes)
+            .map(|v| (status, v))
+            .map_err(|source| Error::Decode { url, source })
     }
 
     /// Sends a request whose success answer has no body worth reading
@@ -474,7 +485,7 @@ impl SovdClient {
         self.send_json(req).await
     }
 
-    async fn list<T: DeserializeOwned>(
+    pub(crate) async fn list<T: DeserializeOwned>(
         &self,
         segments: &[&str],
         query: &[(&str, &str)],

@@ -20,6 +20,7 @@ use sovd_client::{DataQuery, EntityKind, EntityRef, FaultQuery, SovdClient};
 
 mod config;
 mod flash;
+mod operations;
 mod overview;
 mod table;
 mod updates;
@@ -259,6 +260,17 @@ collection; default: the flash.updatesOn setting, else vehicle level.",
         after_help = "Examples:\n  fft-sovd updates list\n  fft-sovd updates show fw.bin-1797639606450\n  fft-sovd updates prune\n  fft-sovd updates list --on apps/ota_manager --json"
     )]
     Updates(UpdatesCmd),
+    /// List and run operations (routines such as a self test or an ECU reset).
+    #[command(subcommand)]
+    #[command(
+        long_about = "Operations are routines an entity runs on request, such as a self test, \
+an ECU reset or a calibration. `run` starts one and, for an asynchronous operation, polls \
+it until it completes or fails (Ctrl-C stops it on the server). Parameters go in as \
+--param key=value (JSON values like true or 3 are typed) or --params '{...}'. The desktop \
+app's Operations section does the same. Exit code 1 when the operation fails.",
+        after_help = "Examples:\n  fft-sovd operations list components/bcm\n  fft-sovd operations run components/bcm selfTest\n  fft-sovd operations run components/bcm ecuReset --param resetType=hard\n  fft-sovd operations run components/bcm selfTest --no-wait --json\n  fft-sovd operations status components/bcm selfTest exec-1"
+    )]
+    Operations(OperationsCmd),
     /// Show or change the settings shared with the desktop app.
     #[command(subcommand)]
     #[command(
@@ -341,6 +353,49 @@ pub struct FlashArgs {
     /// Do not read the target's sw.version before and after flashing.
     #[arg(long)]
     pub no_version_check: bool,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum OperationsCmd {
+    /// The operations an entity offers.
+    List { entity: EntityArg },
+    /// One operation's description, as the server sends it.
+    Show {
+        entity: EntityArg,
+        /// Operation id, as listed by `operations list`.
+        id: String,
+    },
+    /// Run an operation and wait for its result.
+    Run {
+        entity: EntityArg,
+        /// Operation id, as listed by `operations list`.
+        id: String,
+        /// Input parameter as key=value (repeatable).
+        #[arg(long = "param", value_parser = parse_key_value)]
+        params: Vec<(String, String)>,
+        /// Input parameters as one JSON object.
+        #[arg(long = "params", value_name = "JSON", conflicts_with = "params")]
+        params_json: Option<String>,
+        /// Return as soon as an asynchronous run started (prints its execution id).
+        #[arg(long)]
+        no_wait: bool,
+        /// Poll interval in milliseconds for asynchronous runs.
+        #[arg(long, default_value_t = 500)]
+        poll_ms: u64,
+    },
+    /// Status and result of one execution.
+    Status {
+        entity: EntityArg,
+        id: String,
+        /// Execution id, as `run --no-wait` printed it.
+        execution: String,
+    },
+    /// Stop a running execution.
+    Stop {
+        entity: EntityArg,
+        id: String,
+        execution: String,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -574,6 +629,8 @@ pub enum CliError {
     Settings(#[from] fft_core::settings::SettingsError),
     #[error("{0}")]
     Usage(String),
+    #[error("operation {0}")]
+    Operation(String),
 }
 
 /// Builds the client: discovers the SOVD version unless `--no-discover`.
@@ -695,6 +752,31 @@ impl Command {
             Self::Flash(f) => ("flash", format!("{} -> {}", f.package.display(), f.target)),
             Self::Config(_) => ("config", String::new()),
             Self::Snapshot { entity, .. } => ("snapshot", path(&entity.0)),
+            Self::Operations(o) => match o {
+                OperationsCmd::List { entity } => ("operations list", path(&entity.0)),
+                OperationsCmd::Show { entity, id } => {
+                    ("operations show", format!("{} {id}", path(&entity.0)))
+                }
+                OperationsCmd::Run { entity, id, .. } => {
+                    ("operations run", format!("{} {id}", path(&entity.0)))
+                }
+                OperationsCmd::Status {
+                    entity,
+                    id,
+                    execution,
+                } => (
+                    "operations status",
+                    format!("{} {id} {execution}", path(&entity.0)),
+                ),
+                OperationsCmd::Stop {
+                    entity,
+                    id,
+                    execution,
+                } => (
+                    "operations stop",
+                    format!("{} {id} {execution}", path(&entity.0)),
+                ),
+            },
             Self::Updates(u) => match u {
                 UpdatesCmd::List { .. } => ("updates list", String::new()),
                 UpdatesCmd::Show { id, .. } => ("updates show", id.clone()),
@@ -793,6 +875,7 @@ async fn run_command(
             run_snapshot(&client, &entity.0, output.as_deref(), json, out).await?;
         }
         Command::Updates(cmd) => updates::run(&client, cmd, settings, json, out).await?,
+        Command::Operations(cmd) => operations::run(&client, cmd, json, out).await?,
     }
     Ok(())
 }

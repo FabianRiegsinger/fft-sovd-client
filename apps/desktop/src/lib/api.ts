@@ -41,6 +41,41 @@ export interface DataEntry extends DataMeta {
   error?: string;
 }
 
+export interface OperationSummary {
+  id: string;
+  name: string;
+  proximity_proof_required: boolean;
+  asynchronous_execution: boolean;
+}
+
+export type Started = { kind: "done"; parameters?: unknown } | { kind: "running"; id: string };
+
+export interface ExecutionStatus {
+  status: string;
+  capability?: string;
+  parameters?: unknown;
+  error?: { path?: string; error?: { message?: string } }[];
+}
+
+/** `key=value, key2=3` or a JSON object, like `--param`/`--params` in the CLI. */
+export function parseParameters(text: string): unknown {
+  const t = text.trim();
+  if (!t) return null;
+  if (t.startsWith("{")) return JSON.parse(t);
+  const out: Record<string, unknown> = {};
+  for (const part of t.split(/[,\s]+/).filter(Boolean)) {
+    const i = part.indexOf("=");
+    if (i <= 0) throw new Error(`expected key=value, got "${part}"`);
+    const v = part.slice(i + 1);
+    try {
+      out[part.slice(0, i)] = JSON.parse(v);
+    } catch {
+      out[part.slice(0, i)] = v;
+    }
+  }
+  return out;
+}
+
 export interface DataValue {
   id: string;
   data: unknown;
@@ -112,6 +147,17 @@ export const api = {
   listFaults: (entity: EntityRef) => invoke<Fault[]>("list_faults", { entity }),
   /** `fft-sovd faults clear ENTITY CODE...` (all when `codes` is empty); returns the cleared codes. */
   clearFaults: (entity: EntityRef, codes: string[]) => invoke<string[]>("clear_faults", { entity, codes }),
+  /** `fft-sovd operations list ENTITY` */
+  listOperations: (entity: EntityRef) => invoke<OperationSummary[]>("list_operations", { entity }),
+  /** `fft-sovd operations run ENTITY ID --no-wait` */
+  startOperation: (entity: EntityRef, id: string, parameters: unknown) =>
+    invoke<Started>("start_operation", { entity, id, parameters }),
+  /** `fft-sovd operations status ENTITY ID EXEC` */
+  operationStatus: (entity: EntityRef, id: string, execution: string) =>
+    invoke<ExecutionStatus>("operation_status", { entity, id, execution }),
+  /** `fft-sovd operations stop ENTITY ID EXEC` */
+  stopOperation: (entity: EntityRef, id: string, execution: string) =>
+    invoke<void>("stop_operation", { entity, id, execution }),
   /** `fft-sovd faults get ENTITY CODE` */
   getFault: (entity: EntityRef, code: string) => invoke<FaultDetail>("get_fault", { entity, code }),
   /** `fft-sovd flash`. Starts in the background; progress arrives as events (see flash.ts). */

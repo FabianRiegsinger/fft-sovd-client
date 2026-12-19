@@ -11,6 +11,7 @@ publish = false
 sovd-client = { path = "../sovd-client" }
 dirs = "7"
 futures-util = "0.3"
+tokio = { workspace = true, features = ["time"] }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
