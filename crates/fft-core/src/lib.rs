@@ -9,6 +9,7 @@ pub mod faults;
 pub mod log_reader;
 pub mod operations;
 pub mod paths;
+pub mod secrets;
 pub mod settings;
 pub mod snapshot;
 pub mod snapshot_diff;

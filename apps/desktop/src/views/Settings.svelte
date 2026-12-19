@@ -2,12 +2,15 @@
   // Settings sheet: Cmd+, on macOS (app menu), Ctrl+, elsewhere, or the gear.
   import { errorText } from "../lib/api";
   import { parseEntity, prefs, resetSettings, saveSettings, type Settings } from "../lib/settings.svelte";
+  import TokenField from "./TokenField.svelte";
+
+  const storeName = navigator.platform.startsWith("Mac") ? "macOS Keychain" : "system keyring";
 
   let draft = $state<Settings | null>(prefs.value ? structuredClone($state.snapshot(prefs.value)) : null);
   if (draft) draft.servers ??= [];
   let error = $state<string | null>(null);
   let saving = $state(false);
-  let showToken = $state(false);
+  let warnings = $state<string[]>([]);
   let first = $state<HTMLInputElement | null>(null);
 
   $effect(() => first?.focus());
@@ -38,8 +41,10 @@
           uploadTo: p.uploadTo?.trim() || null,
           updatesOn: p.updatesOn === undefined || p.updatesOn === null || p.updatesOn.trim() === "" ? null : p.updatesOn.trim(),
         }));
-      await saveSettings(s);
-      close();
+      warnings = await saveSettings(s);
+      // Show what stayed in plain text; the next Save closes.
+      if (warnings.length > 0) draft = structuredClone($state.snapshot(prefs.value!));
+      else close();
     } catch (err) {
       error = errorText(err);
     } finally {
@@ -88,13 +93,15 @@
             </label>
             <label class="field grow">
               <span>Bearer token</span>
-              <div class="inline">
-                <input type={showToken ? "text" : "password"} bind:value={draft.connection.token} placeholder="none" autocomplete="off" />
-                <button type="button" class="mini" onclick={() => (showToken = !showToken)}>{showToken ? "Hide" : "Show"}</button>
-              </div>
+              <TokenField bind:value={draft.connection.token} />
             </label>
           </div>
-          <small class="note">The token is stored in plain text in the settings file. Changes apply to the next connect.</small>
+          <label class="check"><input type="checkbox" bind:checked={draft.connection.keyring} /> Keep tokens in the {storeName}</label>
+          <small class="note">
+            {#if draft.connection.keyring}Tokens move out of the settings file when you save; the CLI reads them from the same place.{:else}Tokens are stored in plain text in the settings file.{/if}
+            Changes apply to the next connect.
+          </small>
+          {#each warnings as w}<small class="note warn">{w}</small>{/each}
         </section>
 
         <section>
@@ -110,7 +117,7 @@
               <div class="row">
                 <label class="field grow"><span>Upload to</span><input bind:value={p.uploadTo} spellcheck="false" placeholder={draft.flash.uploadTo} /></label>
                 <label class="field grow"><span>Updates on</span><input bind:value={p.updatesOn} spellcheck="false" placeholder={draft.flash.updatesOn || "vehicle level"} /></label>
-                <label class="field grow"><span>Token</span><input type="password" bind:value={p.token} placeholder="general token" autocomplete="off" /></label>
+                <label class="field grow"><span>Token</span><TokenField bind:value={p.token} placeholder="general token" /></label>
               </div>
             </div>
           {/each}
@@ -218,8 +225,6 @@
   .row { display: flex; gap: 12px; flex-wrap: wrap; }
   .grow { flex: 1 1 220px; }
   .small { flex: 0 1 150px; }
-  .inline { display: flex; gap: 8px; }
-  .inline input { flex: 1; }
   .check { display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; }
   .check input { width: auto; height: auto; margin: 0; accent-color: var(--accent); }
   input.bad { border-color: var(--danger); }
@@ -234,4 +239,5 @@
   .server .rm { align-self: flex-end; width: 28px; padding: 0; }
   .server .row { flex-wrap: nowrap; }
   .server .grow { flex: 1 1 0; min-width: 0; }
+  .warn { color: var(--danger); }
 </style>

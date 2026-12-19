@@ -11,7 +11,10 @@ export interface Settings {
     autoConnect: boolean;
     rememberLastUrl: boolean;
     timeoutSecs: number;
+    /** A token, or a reference (`keyring:...`) to one in the system keyring. */
     token: string | null;
+    /** Move tokens into the macOS Keychain / Linux keyring when saving. */
+    keyring: boolean;
   };
   flash: {
     uploadTo: string;
@@ -74,10 +77,13 @@ export async function loadSettings(): Promise<Settings> {
   return info.settings;
 }
 
-export async function saveSettings(s: Settings) {
-  await invoke<void>("save_settings", { settings: s });
-  prefs.value = structuredClone(s);
-  applyTheme(s.appearance.theme);
+/** Saves; returns warnings for tokens that stayed in plain text. */
+export async function saveSettings(s: Settings): Promise<string[]> {
+  const saved = await invoke<{ settings: Settings; warnings: string[] }>("save_settings", { settings: s });
+  saved.settings.servers ??= [];
+  prefs.value = saved.settings;
+  applyTheme(saved.settings.appearance.theme);
+  return saved.warnings;
 }
 
 export async function resetSettings(): Promise<Settings> {

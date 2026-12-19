@@ -4,7 +4,8 @@ use serde::Serialize;
 use sovd_client::{SovdClient, SovdClientBuilder};
 use tauri::State;
 
-use crate::{error::CommandResult, state::AppState};
+use crate::error::{CommandError, CommandResult};
+use crate::state::AppState;
 
 #[derive(Serialize)]
 pub struct ConnectionInfo {
@@ -18,17 +19,20 @@ pub struct ConnectionInfo {
 
 /// Client settings from the app settings: timeout and bearer token (the
 /// saved server's own token when connecting to one).
-fn builder(state: &AppState, server: Option<&str>) -> SovdClientBuilder {
+fn builder(state: &AppState, server: Option<&str>) -> CommandResult<SovdClientBuilder> {
     let settings = state.settings();
     let settings = server
         .and_then(|n| settings.for_server(n).ok())
         .unwrap_or(settings);
     let c = settings.connection;
     let b = SovdClient::builder().timeout(Duration::from_secs(c.timeout_secs.max(1)));
-    match c.token.filter(|t| !t.is_empty()) {
-        Some(t) => b.bearer_token(t),
+    Ok(match c.token.filter(|t| !t.is_empty()) {
+        Some(t) => b.bearer_token(
+            fft_core::secrets::resolve(&t)
+                .map_err(|e| CommandError::Sovd(format!("token: {e}")))?,
+        ),
         None => b,
-    }
+    })
 }
 
 /// Connects like the CLI does: `url` is the server root (e.g. `.../sovd`) and
@@ -57,10 +61,10 @@ async fn connect_inner(
 ) -> CommandResult<ConnectionInfo> {
     let url = base_url.trim().trim_end_matches('/').to_owned();
     let server = server.as_deref();
-    let client = match SovdClient::discover(&url, builder(state, server)).await {
+    let client = match SovdClient::discover(&url, builder(state, server)?).await {
         Ok(c) => c,
         Err(discover_err) => {
-            let direct = builder(state, server).base_url(url.clone()).build()?;
+            let direct = builder(state, server)?.base_url(url.clone()).build()?;
             // Keep the discovery error if the direct URL does not work either:
             // it is usually the more telling one.
             if direct.version_info().await.is_err() {
