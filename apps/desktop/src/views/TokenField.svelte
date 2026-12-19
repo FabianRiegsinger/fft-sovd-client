@@ -4,7 +4,11 @@
   let { value = $bindable(), placeholder = "none" }: { value: string | null | undefined; placeholder?: string } = $props();
 
   let show = $state(false);
-  const store = navigator.platform.startsWith("Mac") ? "Keychain" : "keyring";
+  const store = navigator.platform.startsWith("Mac")
+    ? "Keychain"
+    : navigator.platform.startsWith("Win")
+      ? "Credential Manager"
+      : "keyring";
   const stored = $derived(typeof value === "string" && value.startsWith("keyring:"));
 </script>
 

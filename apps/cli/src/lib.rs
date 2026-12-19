@@ -63,11 +63,12 @@ Environment:
   FFT_SOVD_TOKEN     bearer token, same as --token
   FFT_SOVD_LOG_FILE  log file, same as --log-file
   FFT_SOVD_NO_KEYRING=1  keep tokens in settings.json instead of the macOS
-                     Keychain / Linux keyring
+                     Keychain / Linux keyring / Windows Credential Manager
 
 Log file: --log-file without a path appends to the desktop app's activity log
 (macOS ~/Library/Logs/dev.fft.sovd-client/fft-sovd-client.log, Linux
-~/.local/share/dev.fft.sovd-client/logs/fft-sovd-client.log). Read it with
+~/.local/share/dev.fft.sovd-client/logs/fft-sovd-client.log, Windows
+%LOCALAPPDATA%\\dev.fft.sovd-client\\logs\\fft-sovd-client.log). Read it with
 `fft-sovd log show` (add --follow to watch a flash the app is running).
 
 Exit status: 0 on success, 1 on any error (the message goes to stderr as \"error: ...\").

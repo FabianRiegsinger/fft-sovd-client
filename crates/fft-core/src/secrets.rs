@@ -1,6 +1,6 @@
 //! Tokens in the operating system's secret store instead of the settings
-//! file: the macOS Keychain, or the Secret Service on Linux (GNOME Keyring,
-//! `KWallet`). The settings then hold a reference such as `keyring:default`
+//! file: the macOS Keychain, the Secret Service on Linux (GNOME Keyring,
+//! `KWallet`), or the Windows Credential Manager. The settings then hold a reference such as `keyring:default`
 //! or `keyring:server/lab` in place of the token.
 //!
 //! Set `FFT_SOVD_NO_KEYRING=1` (or `connection.keyring` to false) to keep
@@ -31,6 +31,8 @@ pub enum SecretError {
 pub fn store_name() -> &'static str {
     if cfg!(target_os = "macos") {
         "macOS Keychain"
+    } else if cfg!(windows) {
+        "Windows Credential Manager"
     } else {
         "keyring"
     }
@@ -52,7 +54,7 @@ pub fn reference(account: &str) -> String {
 #[must_use]
 pub fn allowed() -> bool {
     std::env::var_os("FFT_SOVD_NO_KEYRING").is_none_or(|v| v.is_empty() || v == "0")
-        && cfg!(any(target_os = "macos", target_os = "linux"))
+        && cfg!(any(target_os = "macos", target_os = "linux", windows))
 }
 
 #[cfg(target_os = "macos")]
@@ -67,7 +69,13 @@ fn store() -> Result<Arc<CredentialStore>, SecretError> {
     Ok(s)
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(windows)]
+fn store() -> Result<Arc<CredentialStore>, SecretError> {
+    let s: Arc<CredentialStore> = windows_native_keyring_store::Store::new()?;
+    Ok(s)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 fn store() -> Result<Arc<CredentialStore>, SecretError> {
     Err(SecretError::Unsupported)
 }

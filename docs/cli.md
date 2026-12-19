@@ -5,27 +5,40 @@ machine without a desktop session, e.g. a test bench or CI runner.
 
 ## Install
 
-- **Ubuntu / Debian:** download `fft-sovd-cli_*_amd64.deb` from a
-  [release](https://github.com/FabianRiegsinger/fft-sovd-client/releases) (or the
-  `fft-sovd-cli-linux-x86_64` artifact of a CI run) and
-  `sudo apt install ./fft-sovd-cli_*_amd64.deb`.
-- **Any x86_64 Linux:** unpack `fft-sovd-<version>-x86_64-linux.tar.gz`; it
+The CLI ships as one zip per platform on each
+[release](https://github.com/FabianRiegsinger/fft-sovd-client/releases) (and as
+the `fft-sovd-cli-*` artifacts of a CI run):
+
+- **Linux (any x86_64 distribution):** `fft-sovd-<version>-x86_64-linux.zip`
   holds one static binary with no library dependencies.
-- **macOS:** unpack `fft-sovd-<version>-universal-macos.tar.gz` (Apple silicon
-  and Intel) and move `fft-sovd` onto your `PATH`; it is unsigned, so run
-  `xattr -d com.apple.quarantine fft-sovd` once.
-- **From source (Linux, macOS):** `cargo install --path apps/cli`, or
+- **macOS:** `fft-sovd-<version>-universal-macos.zip` (Apple silicon and
+  Intel). It is unsigned, so run `xattr -d com.apple.quarantine fft-sovd` once.
+- **Windows:** `fft-sovd-<version>-x86_64-windows.zip` holds `fft-sovd.exe`,
+  which needs no runtime installed. It is unsigned; if SmartScreen warns,
+  choose More info > Run anyway, or unblock it with `Unblock-File fft-sovd.exe`.
+- **From source:** `cargo install --path apps/cli`, or
   `cargo build --release -p fft-sovd-cli` (binary at `target/release/fft-sovd`).
 
-The .deb also installs man pages (`man fft-sovd`, `man fft-sovd-flash`, one
-per command) and completions for bash, zsh and fish. With the tarball or a
-source build, set them up from the binary itself:
+Unzip and move `fft-sovd` (`fft-sovd.exe`) onto your `PATH`, e.g.:
+
+```sh
+unzip fft-sovd-*-x86_64-linux.zip -d fft-sovd && sudo install fft-sovd/fft-sovd /usr/local/bin/
+```
+
+The Linux and macOS zips also hold man pages (`man/`, one per command) and
+completions for bash, zsh, fish and PowerShell (`completions/`); the Windows
+zip holds the PowerShell completion. Copy them where your shell looks, or
+generate them from the binary itself:
 
 ```sh
 source <(fft-sovd completions bash)                       # ~/.bashrc
 fft-sovd completions zsh > ~/.zfunc/_fft-sovd             # a dir on $fpath
 fft-sovd completions fish > ~/.config/fish/completions/fft-sovd.fish
 fft-sovd man --dir ~/.local/share/man/man1                # then: man fft-sovd
+```
+
+```powershell
+fft-sovd completions powershell | Out-String | Invoke-Expression   # in $PROFILE
 ```
 
 ## Connect
@@ -211,12 +224,12 @@ fft-sovd config reset
 With these defaults a flash needs only the package and the target:
 `fft-sovd flash fw.bin -t bcm`.
 
-### Tokens in the Keychain / keyring
+### Tokens in the Keychain / keyring / Credential Manager
 
 Tokens saved through `fft-sovd config set connection.token`, `fft-sovd servers
 add --token` or the app's Settings do not stay in `settings.json`: they go to
-the macOS Keychain, or on Linux to the Secret Service (GNOME Keyring,
-KWallet), under the service `fft-sovd-client`. The file then holds a
+the macOS Keychain, the Windows Credential Manager, or on Linux to the Secret
+Service (GNOME Keyring, KWallet), under the service `fft-sovd-client`. The file then holds a
 reference such as `keyring:default` or `keyring:server/lab`, which the app and
 the CLI both resolve when connecting. Removing a token or a saved server
 deletes its keyring entry.

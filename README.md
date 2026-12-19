@@ -3,7 +3,7 @@
 Read diagnostics from and flash ECUs over SOVD (ISO 17978), from a desktop app
 or the `fft-sovd` command line. Works with
 [Eclipse OpenSOVD](https://github.com/eclipse-opensovd/opensovd) gateways and
-servers. macOS and Ubuntu 22.04+.
+servers. macOS, Windows and Ubuntu 22.04+.
 
 ![The app after flashing the Body Control Module](docs/screenshots/flash-light.webp)
 
@@ -13,14 +13,17 @@ Download from the [latest release](https://github.com/FabianRiegsinger/fft-sovd-
 
 | | Desktop app | CLI |
 | --- | --- | --- |
-| macOS | `fft-sovd-client_*_universal.dmg` | `fft-sovd-*-universal-macos.tar.gz` |
-| Ubuntu / Debian | `fft-sovd-client_*_amd64.deb` | `fft-sovd-cli_*_amd64.deb` |
-| Any x86_64 Linux | `fft-sovd-client_*_amd64.AppImage` | `fft-sovd-*-x86_64-linux.tar.gz` |
+| macOS | `fft-sovd-client_*_universal.dmg` | `fft-sovd-*-universal-macos.zip` |
+| Windows | `fft-sovd-client_*_x64-setup.exe` | `fft-sovd-*-x86_64-windows.zip` |
+| Ubuntu / Debian | `fft-sovd-client_*_amd64.deb` | `fft-sovd-*-x86_64-linux.zip` |
+| Any x86_64 Linux | `fft-sovd-client_*_amd64.AppImage` | `fft-sovd-*-x86_64-linux.zip` |
 
-On Ubuntu: `sudo apt install ./fft-sovd-client_*_amd64.deb ./fft-sovd-cli_*_amd64.deb`.
-The macOS builds are unsigned: if macOS blocks the app, allow it under
-System Settings > Privacy & Security; for the CLI run
-`xattr -d com.apple.quarantine fft-sovd` once.
+On Ubuntu: `sudo apt install ./fft-sovd-client_*_amd64.deb`. The CLI zip holds
+the `fft-sovd` binary (put it on your `PATH`), man pages and shell completions.
+The macOS and Windows builds are unsigned: if macOS blocks the app, allow it
+under System Settings > Privacy & Security, and for the CLI run
+`xattr -d com.apple.quarantine fft-sovd` once; on Windows, choose
+**More info > Run anyway** when SmartScreen warns.
 
 No SOVD server at hand? `server/start.sh` starts a local test server with
 flashable demo ECUs at `http://127.0.0.1:7690/sovd` ([details](server/README.md)).
@@ -40,7 +43,7 @@ can be saved and reopened, and the CLI runs the same files.
 
 ![Batch flashing three ECUs](docs/screenshots/batch.webp)
 
-Settings: **Cmd+,** (macOS) or **Ctrl+,** (Linux). Activity log: **Cmd/Ctrl+L**.
+Settings: **Cmd+,** (macOS) or **Ctrl+,** (Windows, Linux). Activity log: **Cmd/Ctrl+L**.
 Dark mode follows the system.
 
 <details>
