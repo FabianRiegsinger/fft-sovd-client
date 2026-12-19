@@ -171,12 +171,13 @@
 </div>
 
 <style>
-  .card { padding: 18px 20px; }
+  .card { padding: 14px 16px; }
+  .card h2 { font-size: 15px; }
   .section-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }
   .small { font-size: 12.5px; margin: 0; }
   ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
-  li { padding: 8px 12px; border-radius: 12px; background: var(--surface-2); }
-  .row { display: flex; align-items: center; gap: 10px; }
+  li { padding: 8px 10px; border-radius: 12px; background: var(--surface-2); }
+  .row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
   .what { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
   .name { font-weight: 600; font-size: 13.5px; }
   .id { font-size: 11px; }
@@ -185,7 +186,7 @@
     border: 1px solid var(--glass-border); color: var(--text-muted);
   }
   .tag.warn { color: var(--warn); }
-  .params { width: 220px; height: 28px; font-size: 11.5px; padding: 0 10px; }
+  .params { order: 3; flex: 1 1 100%; width: auto; height: 28px; font-size: 11.5px; padding: 0 10px; }
   .mini { height: 28px; padding: 0 14px; font-size: 12px; }
   .result { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 8px; font-size: 12.5px; }
   .pill { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: var(--glass-strong); }

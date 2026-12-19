@@ -224,6 +224,8 @@
 </script>
 
 <section class="flash">
+ <div class="panes">
+ <div class="setup">
   <div class="card">
     <h2>Flash</h2>
     {#if current}
@@ -327,7 +329,30 @@
     {/if}
   </div>
 
-  {#if current}
+  <Batch draft={{ package: packagePath, target: targetEntity, mode }} />
+ </div>
+
+ <div class="run">
+  {#if !current}
+    <div class="card night progress idle">
+      <ol class="stepper">
+        {#each steps as step, i}
+          <li class="todo"><span class="dot">{i + 1}</span><span class="step-label">{step.label}</span></li>
+        {/each}
+      </ol>
+      <div class="bar-head">
+        <span class="status-text">Ready to flash</span>
+        <span class="pct">0%</span>
+      </div>
+      <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div class="fill" style:width="0%"></div></div>
+      <div class="meta">&nbsp;</div>
+      <div class="idle-hint">
+        <p>Choose a package and a target ECU, then start flashing.</p>
+        <p class="muted">Upload, prepare and flash progress, the software version before and after, and the
+          verbose activity log show up here while the ECU is reprogrammed.</p>
+      </div>
+    </div>
+  {:else}
     <div class="card night progress" data-stage={current.stage}>
       <ol class="stepper">
         {#each steps as step, i}
@@ -422,8 +447,8 @@
       {/if}
     </div>
   {/if}
-
-  <Batch draft={{ package: packagePath, target: targetEntity, mode }} />
+ </div>
+ </div>
 </section>
 
 <style>
@@ -435,10 +460,25 @@
     --c-bad: var(--danger);
     --c-soft: var(--surface-2);
     color: var(--c-fg);
-    display: flex;
-    flex-direction: column;
-    gap: 16px;
+    container-type: inline-size;
+    height: 100%;
   }
+  .panes, .setup, .run { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+  /* Wide: setup and batch on the left, the run with its log fills the right. */
+  @container (min-width: 720px) {
+    .panes {
+      height: 100%;
+      display: grid; grid-template-columns: minmax(320px, 1fr) minmax(0, 1.15fr); gap: 12px;
+    }
+    .setup { min-height: 0; overflow: auto; }
+    .run { min-height: 0; }
+    .run > .progress { flex: 1; min-height: 0; }
+    .run .log { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+    .run .log ul { flex: 1; max-height: none; }
+  }
+  .idle-hint { margin-top: 8px; padding: 16px; border-radius: 14px; border: 1.5px dashed var(--border); font-size: 13px; }
+  .idle-hint p { margin: 0 0 6px; }
+  .idle-hint p:last-child { margin: 0; font-size: 12.5px; }
 
   .card { display: flex; flex-direction: column; gap: 16px; padding: 18px 20px; }
   .confirm { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border-radius: 14px;
