@@ -15,6 +15,8 @@
 //! Every bulk-data store shares one in-memory store, so a package uploaded to
 //! any entity can be flashed through `/updates`.
 
+mod extras;
+
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock as StdRwLock};
 use std::time::Duration;
@@ -166,7 +168,7 @@ fn demo_ecu(
     area: &str,
     hw_sn: &str,
     extra: &[(&str, &str, f64)],
-    faults: BuiltFaultProvider,
+    faults: extras::ClearableFaults,
     versions: &Versions,
     store: &InMemoryBulkDataProvider,
 ) -> Component {
@@ -563,10 +565,16 @@ impl UpdateProvider for FlashProvider {
 
 // ── Main ─────────────────────────────────────────────────────────────────────
 
-async fn build_topology(cli: &Cli) -> opensovd_core::Topology {
+async fn build_topology(cli: &Cli) -> (opensovd_core::Topology, Arc<extras::Extras>) {
+    let step = Duration::from_millis(cli.step_ms);
     if cli.mock_only {
-        return create_mock_topology().await;
+        return (
+            create_mock_topology().await,
+            extras::Extras::new(HashMap::new(), step),
+        );
     }
+    let bcm_x = extras::Ecu::new(&["B1001", "B1A20"]);
+    let tcu_x = extras::Ecu::new(&["U0184"]);
     let store = InMemoryBulkDataProvider::default();
     let versions: Versions = Arc::new(StdRwLock::new(HashMap::from([
         ("bcm".to_string(), "4.2.0".to_string()),
@@ -579,7 +587,7 @@ async fn build_topology(cli: &Cli) -> opensovd_core::Topology {
         "body",
         "BCM-HW-0042-2026",
         &[("interior_temperature", "Interior Temperature", 21.5)],
-        bcm_faults(),
+        extras::ClearableFaults::new(bcm_faults(), Arc::clone(&bcm_x.cleared)),
         &versions,
         &store,
     );
@@ -589,7 +597,7 @@ async fn build_topology(cli: &Cli) -> opensovd_core::Topology {
         "network",
         "TCU-HW-0815-2026",
         &[("signal_strength", "LTE Signal Strength (dBm)", -71.0)],
-        tcu_faults(),
+        extras::ClearableFaults::new(tcu_faults(), Arc::clone(&tcu_x.cleared)),
         &versions,
         &store,
     );
@@ -614,7 +622,8 @@ async fn build_topology(cli: &Cli) -> opensovd_core::Topology {
             blocks: cli.blocks,
         });
     }
-    topology
+    let ecus = HashMap::from([("bcm".to_owned(), bcm_x), ("tcu".to_owned(), tcu_x)]);
+    (topology, extras::Extras::new(ecus, step))
 }
 
 #[tokio::main(flavor = "current_thread")]
@@ -627,13 +636,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .init();
 
-    let topology = build_topology(&cli).await;
+    let (topology, extra) = build_topology(&cli).await;
     let addr = format!("{}:{}", cli.host, cli.port);
     let listener = TcpListener::bind(&addr).await?;
     let base = format!("http://{addr}/sovd");
     let server = Server::builder()
         .listener(listener)
         .topology(topology)
+        .layer(axum::middleware::from_fn_with_state(extra, extras::layer))
         .layer(opensovd_extra::trace::server_layer())
         .base_uri(base.as_str())?
         .vendor_info(VENDOR_INFO)
