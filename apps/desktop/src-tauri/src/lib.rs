@@ -65,6 +65,7 @@ pub fn run() {
             commands::connection::log_file_path,
             commands::connection::reveal_log_file,
             commands::connection::read_activity,
+            commands::entities::compare_snapshot,
             commands::bulk_data::list_bulk_data,
             commands::bulk_data::download_bulk_data,
             commands::bulk_data::upload_bulk_data,

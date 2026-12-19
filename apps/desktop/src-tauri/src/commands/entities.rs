@@ -188,6 +188,34 @@ pub async fn save_snapshot(
         .await
 }
 
+/// `fft-sovd diff PATH --entity ENTITY`: what changed since the snapshot
+/// at `path` was taken, comparing it with the entity now.
+#[tauri::command]
+pub async fn compare_snapshot(
+    state: State<'_, AppState>,
+    entity: EntityRef,
+    path: String,
+) -> CommandResult<fft_core::snapshot_diff::SnapshotDiff> {
+    state
+        .track(
+            "diff",
+            &format!("{path} -> {}", self::path(&entity)),
+            async {
+                let text = std::fs::read_to_string(&path)
+                    .map_err(|e| CommandError::Sovd(format!("cannot read {path}: {e}")))?;
+                let before: serde_json::Value = serde_json::from_str(&text)
+                    .map_err(|e| CommandError::Sovd(format!("not a snapshot: {e}")))?;
+                let client = state.client().await?;
+                let tool = concat!("fft-sovd-client ", env!("CARGO_PKG_VERSION"));
+                let now = fft_core::snapshot::take(&client, &entity, tool).await?;
+                let after =
+                    serde_json::to_value(&now).map_err(|e| CommandError::Sovd(e.to_string()))?;
+                Ok(fft_core::snapshot_diff::diff(&before, &after))
+            },
+        )
+        .await
+}
+
 /// `fft-sovd children ENTITY subcomponents|hosts|contains`
 #[tauri::command]
 pub async fn list_children(

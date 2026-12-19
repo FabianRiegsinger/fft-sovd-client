@@ -10,3 +10,4 @@ pub mod operations;
 pub mod paths;
 pub mod settings;
 pub mod snapshot;
+pub mod snapshot_diff;

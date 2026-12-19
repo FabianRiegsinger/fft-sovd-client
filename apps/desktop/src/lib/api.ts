@@ -65,6 +65,24 @@ export interface DeleteBulkResult {
   errors: { id: string; error: { message: string } }[];
 }
 
+/** One difference between two snapshots (`fft-sovd diff --json`). */
+export interface DiffItem {
+  id: string;
+  name?: string;
+  change: "added" | "removed" | "changed";
+  before: unknown;
+  after: unknown;
+}
+
+export interface SnapshotDiff {
+  entity: [string, string];
+  takenAt: [string, string];
+  swVersion: [string | null, string | null] | null;
+  data: DiffItem[];
+  faults: DiffItem[];
+  offers: DiffItem[];
+}
+
 /** One activity log line (`fft-sovd log show --json`). */
 export interface ActivityEntry {
   time: string;
@@ -205,6 +223,9 @@ export const api = {
   /** `fft-sovd sw-version COMPONENT`: `sw.version`, or null if it has none. */
   /** `fft-sovd snapshot ENTITY -o PATH`: everything about the entity as JSON. */
   saveSnapshot: (entity: EntityRef, path: string) => invoke<string>("save_snapshot", { entity, path }),
+  /** `fft-sovd diff PATH --entity ENTITY`: changes since the snapshot at PATH. */
+  compareSnapshot: (entity: EntityRef, path: string) =>
+    invoke<SnapshotDiff>("compare_snapshot", { entity, path }),
   /** `fft-sovd updates list [--on ENTITY]` */
   listUpdates: (on: EntityRef | null) => invoke<UpdateSummary[]>("list_updates", { on }),
   /** `fft-sovd updates delete ID` */
