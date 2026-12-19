@@ -54,7 +54,34 @@
 
   // ── Run state ───────────────────────────────────────────────────────────
   let current = $state<FlashEvent | null>(null);
-  let log = $state<{ at: string; stage: FlashStage; text: string }[]>([]);
+  type LogEntry = { at: string; elapsed: string; stage: FlashStage; text: string; detail: boolean };
+  let log = $state<LogEntry[]>([]);
+  let showDetails = $state(true);
+  const shownLog = $derived(showDetails ? log : log.filter((l) => !l.detail));
+  let logEl = $state<HTMLUListElement | null>(null);
+  let copied = $state(false);
+
+  function addLog(e: FlashEvent, text: string, detail: boolean) {
+    log.push({
+      at: new Date().toLocaleTimeString(),
+      elapsed: `+${((e.elapsedMs ?? 0) / 1000).toFixed(3)}s`,
+      stage: e.stage,
+      text,
+      detail,
+    });
+    // Follow the newest line unless the user scrolled up.
+    const el = logEl;
+    if (el && el.scrollHeight - el.scrollTop - el.clientHeight < 40) {
+      queueMicrotask(() => (el.scrollTop = el.scrollHeight));
+    }
+  }
+
+  async function copyLog() {
+    const text = log.map((l) => `${l.at} ${l.elapsed} [${l.stage}] ${l.text}`).join("\n");
+    await navigator.clipboard.writeText(text);
+    copied = true;
+    setTimeout(() => (copied = false), 1500);
+  }
   let startError = $state<string | null>(null);
   let cancelling = $state(false);
   const running = $derived(current !== null && !isFinal(current.stage));
@@ -81,6 +108,10 @@
   let unlisten: (() => void) | undefined;
   onMount(async () => {
     unlisten = await onFlashProgress((e) => {
+      if (e.detail) {
+        addLog(e, e.detail, true);
+        return;
+      }
       const idx = steps.findIndex((s) => s.stage.includes(e.stage));
       if (idx > reached) reached = idx;
       // Final events carry 0 % overall; keep the bar where it stopped.
@@ -97,10 +128,8 @@
         }
       }
       const text = e.message ?? e.stage;
-      const last = log[log.length - 1];
-      if (!last || last.text !== text || last.stage !== e.stage) {
-        log = [...log, { at: new Date().toLocaleTimeString(), stage: e.stage, text }];
-      }
+      const last = [...log].reverse().find((l) => !l.detail);
+      if (!last || last.text !== text || last.stage !== e.stage) addLog(e, text, false);
     });
   });
   onDestroy(() => unlisten?.());
@@ -160,6 +189,12 @@
 <section class="flash">
   <div class="card">
     <h2>Flash</h2>
+    {#if current}
+      <div class="run-summary">
+        <span class="mono">{packageName}</span><span class="arrow">→</span><span class="mono">{flashed?.target ?? targetEntity}</span>
+        <span class="muted">· {mode === "automated" ? "automated" : "prepare, then flash"}</span>
+      </div>
+    {:else}
     <div class="field">
       <span class="label">Package</span>
       <div class="file" class:empty={!packagePath}>
@@ -223,6 +258,7 @@
       </div>
     {/if}
 
+    {/if}
     <div class="actions">
       {#if startError}<span class="error-text">{startError}</span>{/if}
       {#if running}
@@ -301,14 +337,23 @@
         </ul>
       {/if}
 
-      <details class="log" open>
-        <summary>Activity ({log.length})</summary>
-        <ul>
-          {#each log as entry}
-            <li class={entry.stage}><span class="tick"></span><span>{entry.text}</span><time>{entry.at}</time></li>
+      <div class="log">
+        <div class="log-head">
+          Activity ({shownLog.length})
+          <span class="log-tools">
+            <label class="toggle"><input type="checkbox" bind:checked={showDetails} /> Details</label>
+            <button class="mini" onclick={copyLog} disabled={log.length === 0}>{copied ? "Copied" : "Copy"}</button>
+          </span>
+        </div>
+        <ul bind:this={logEl}>
+          {#each shownLog as entry}
+            <li class={entry.stage} class:detail={entry.detail}>
+              <span class="tick"></span><span class="text">{entry.text}</span>
+              <time title={entry.at}>{entry.elapsed}</time>
+            </li>
           {/each}
         </ul>
-      </details>
+      </div>
 
       {#if !running}
         <div class="actions"><button class="secondary" onclick={reset}>Done</button></div>
@@ -332,6 +377,8 @@
   }
 
   .card { display: flex; flex-direction: column; gap: 16px; padding: 18px 20px; }
+  .run-summary { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; margin-top: -6px; }
+  .run-summary .mono { font-weight: 600; }
   /* The night card swaps the palette; re-read it here. */
   .progress { gap: 16px; --c-fg: var(--text); --c-muted: var(--text-muted); --c-soft: var(--surface-2); }
   .progress > * { position: relative; z-index: 1; }
@@ -451,8 +498,7 @@
   .mini-bar.failed div { background: var(--c-bad); }
 
   /* Activity, drawn as a timeline */
-  .log summary { cursor: pointer; font-size: 13px; color: var(--c-muted); }
-  .log ul { list-style: none; margin: 10px 0 0; padding: 0 0 0 4px; max-height: 320px; overflow: auto; font-size: 12.5px; }
+  .log ul { list-style: none; margin: 10px 0 0; padding: 0 0 0 4px; max-height: 420px; overflow: auto; font-size: 12.5px; }
   .log li { display: grid; grid-template-columns: 14px 1fr auto; gap: 10px; align-items: start; padding: 0 0 10px; position: relative; }
   .log li:not(:last-child)::before {
     content: ""; position: absolute; left: 4px; top: 12px; bottom: -2px; width: 1px; background: var(--border);
@@ -461,5 +507,12 @@
   .log li.completed .tick { background: var(--c-ok); opacity: 1; }
   .log li.failed .tick { background: var(--c-bad); opacity: 1; }
   .log li:not(:last-child) .tick { opacity: 0.45; }
-  .log time { color: var(--c-muted); font-variant-numeric: tabular-nums; }
+  .log time { color: var(--c-muted); font-variant-numeric: tabular-nums; font-family: var(--mono); font-size: 11px; }
+  .log-head { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--c-muted); }
+  .log-tools { margin-left: auto; display: flex; align-items: center; gap: 10px; }
+  .toggle { display: flex; align-items: center; gap: 5px; font-size: 12px; cursor: pointer; }
+  .toggle input { width: auto; height: auto; margin: 0; accent-color: var(--c-accent); }
+  .mini { height: 24px; padding: 0 10px; font-size: 11.5px; }
+  .log li.detail .text { font-family: var(--mono); font-size: 11px; color: var(--c-muted); word-break: break-all; }
+  .log li.detail .tick { width: 5px; height: 5px; margin: 7px 2px 0; opacity: 0.35; }
 </style>

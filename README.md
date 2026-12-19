@@ -118,6 +118,7 @@ fft-sovd flash fw.bin --target bcm --upload-to apps/update-example
 | `--poll-ms` | `1000` | Status poll interval |
 | `--phase-timeout` | none | Give up on a phase after this many seconds |
 | `--no-version-check` | off | Skip reading the target's `sw.version` before and after |
+| `-v`, `--verbose` | off | Also print every request, the package hash, each status change and phase timings |
 
 Without `--json`, the target's software version is printed before and after
 flashing, as the desktop app shows it.
@@ -129,6 +130,8 @@ every progress event is one JSON object per line:
 {"stage":"executing","overallPercent":62.5,"stagePercent":40.0,"message":"Writing block 3/8","bytesSent":null,"bytesTotal":null,"entities":[{"entity":"bcm","status":"inProgress","progress":40}],"updateId":"fw.bin-1766093400000"}
 ```
 
+Events also carry `elapsedMs` (since the flow started); verbose lines are extra
+events with a `detail` field, whose other fields repeat the last progress.
 `stage` is one of `hashing`, `uploading`, `registering`, `preparing`,
 `executing`, `completed`, `failed`, `cancelled`. Ctrl-C stops waiting; the
 server may still finish the update.
