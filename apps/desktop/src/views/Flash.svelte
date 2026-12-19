@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
   import { api, errorText } from "../lib/api";
+  import Batch from "./Batch.svelte";
   import { refreshSummary, vehicle } from "../lib/connection.svelte";
   import { parseEntity, prefs, flashTargets } from "../lib/settings.svelte";
   import {
@@ -421,6 +422,8 @@
       {/if}
     </div>
   {/if}
+
+  <Batch draft={{ package: packagePath, target: targetEntity, mode }} />
 </section>
 
 <style>

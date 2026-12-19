@@ -218,6 +218,11 @@ After a failure the remaining steps are reported as `skipped` unless
 versions) and `finished` (the whole report). Exit code 1 when any step did not
 complete. Each step is written to the activity log.
 
+In the app, the Batch card under Flash does the same: **Add to batch** takes
+the package and target from the flash form, **Open…** / **Save…** read and
+write plan files (packages next to the plan are stored relative), and each
+step shows its progress, the version before and after, or why it failed.
+
 ### Settings (shared with the app)
 
 The desktop app's Settings (Cmd+, on macOS, Ctrl+, on Linux and Windows, or the

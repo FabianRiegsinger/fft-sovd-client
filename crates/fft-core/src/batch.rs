@@ -88,6 +88,12 @@ pub enum BatchError {
         #[source]
         source: serde_json::Error,
     },
+    #[error("cannot write the plan {path}: {source}")]
+    Write {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
     #[error("the plan has no steps")]
     Empty,
     #[error("step {step} ({target}): {message}")]
@@ -112,6 +118,46 @@ impl BatchPlan {
             path: path.to_owned(),
             source,
         })
+    }
+
+    /// Reads a plan file and makes its package paths absolute, for editing in
+    /// the app.
+    ///
+    /// # Errors
+    /// The file cannot be read or is not a plan.
+    pub fn open(path: &Path) -> Result<Self, BatchError> {
+        let mut plan = Self::load(path)?;
+        let base = path.parent().unwrap_or_else(|| Path::new(""));
+        for step in &mut plan.steps {
+            if step.package.is_relative() {
+                step.package = base.join(&step.package);
+            }
+        }
+        Ok(plan)
+    }
+
+    /// Writes the plan as pretty JSON. Packages in the plan file's directory
+    /// (or below) are stored relative to it, so the folder can be moved.
+    ///
+    /// # Errors
+    /// The file cannot be written.
+    pub fn save(&self, path: &Path) -> Result<(), BatchError> {
+        let mut plan = self.clone();
+        if let Some(base) = path.parent().filter(|b| !b.as_os_str().is_empty()) {
+            for step in &mut plan.steps {
+                if let Ok(rel) = step.package.strip_prefix(base) {
+                    step.package = rel.to_owned();
+                }
+            }
+        }
+        let write_err = |source| BatchError::Write {
+            path: path.to_owned(),
+            source,
+        };
+        let mut text =
+            serde_json::to_string_pretty(&plan).map_err(|e| write_err(std::io::Error::other(e)))?;
+        text.push('\n');
+        std::fs::write(path, text).map_err(write_err)
     }
 
     /// The flash plan of every step, with package paths made absolute against
@@ -488,5 +534,27 @@ mod tests {
         assert!(!report.ok());
         assert_eq!(report.count(StepStatus::Completed), 1);
         assert_eq!(report.count(StepStatus::Skipped), 1);
+    }
+
+    #[test]
+    fn save_and_open_keep_packages_next_to_the_plan() {
+        let dir = std::env::temp_dir().join(format!("fft-batch-save-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("pkgs")).unwrap();
+        let plan = BatchPlan {
+            name: Some("x".into()),
+            steps: vec![BatchStep {
+                package: dir.join("pkgs/bcm.bin"),
+                target: "bcm".into(),
+                expect_version: None,
+                options: StepOptions::default(),
+            }],
+            ..BatchPlan::default()
+        };
+        let file = dir.join("plan.json");
+        plan.save(&file).unwrap();
+        let raw = BatchPlan::load(&file).unwrap();
+        assert_eq!(raw.steps[0].package, PathBuf::from("pkgs/bcm.bin"));
+        assert_eq!(BatchPlan::open(&file).unwrap(), plan);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

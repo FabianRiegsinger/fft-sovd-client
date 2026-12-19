@@ -20,7 +20,7 @@ pub const FLASH_PROGRESS_EVENT: &str = "sovd://updates/progress";
 /// active update anyway.
 #[derive(Default)]
 pub struct FlashState {
-    running: Mutex<Option<CancellationToken>>,
+    pub(crate) running: Mutex<Option<CancellationToken>>,
 }
 
 /// Starts flashing `plan` in the background and returns at once.
