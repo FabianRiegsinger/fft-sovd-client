@@ -50,7 +50,7 @@
   // typing any id still works.
   $effect(() => {
     const sel = vehicle.selected;
-    if (sel && !running) targetEntity = sel;
+    if (sel && vehicle.selectedKind === "component" && !running) targetEntity = sel;
   });
 
   // Installed software version of the target, read from its `sw.version`.
