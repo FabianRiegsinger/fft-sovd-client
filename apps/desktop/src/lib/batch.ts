@@ -18,6 +18,8 @@ export interface BatchStep extends StepOptions {
   package: string;
   target: string;
   expectVersion?: string;
+  /** Name of the update on the server; block sets put the block id here. */
+  updateName?: string;
 }
 
 export interface BatchPlan {
@@ -69,6 +71,50 @@ export const batchApi = {
   /** Stops the run: the current step stops being followed, the rest are skipped. */
   cancel: () => invoke<void>("flash_cancel"),
 };
+
+// ── Block sets: a folder or .tar.gz of hex files, one per flash block.
+// Mirrors crates/fft-core/src/blockset.rs; `fft-sovd flash-blocks` does the same.
+
+export interface BlockFile {
+  path: string;
+  /** Relative to the folder or archive. */
+  name: string;
+  size: number;
+  /** e.g. "0x1A"; missing when the name has no recognizable block id. */
+  block?: string;
+  detection?: "prefixed" | "hexPart" | "pattern";
+  target?: string;
+  /** Why this file stops the run. */
+  problem?: string;
+}
+
+export interface BlockSet {
+  source: string;
+  archive: boolean;
+  /** Recognized files first, in block order (= plan step order), then the rest. */
+  files: BlockFile[];
+  ignored: string[];
+  missing: string[];
+  /** Everything that stops the run; empty = ready. */
+  problems: string[];
+}
+
+export interface OpenedBlocks {
+  set: BlockSet;
+  plan: BatchPlan;
+}
+
+export const blocksApi = {
+  /** Maps a folder or .tar.gz / .tgz / .tar of hex files to blocks for `target`. */
+  open: (path: string, target: string, pattern?: string) =>
+    invoke<OpenedBlocks>("blocks_open", { path, target, pattern: pattern ?? null }),
+  /** "dir", "file" or "missing". */
+  pathKind: (path: string) => invoke<"dir" | "file" | "missing">("path_kind", { path }),
+};
+
+export function isArchive(path: string): boolean {
+  return /\.(tar\.gz|tgz|tar)$/i.test(path);
+}
 
 export function emptyPlan(): BatchPlan {
   return { continueOnError: false, defaults: {}, steps: [] };

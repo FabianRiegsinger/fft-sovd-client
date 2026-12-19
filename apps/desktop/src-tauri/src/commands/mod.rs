@@ -1,4 +1,5 @@
 pub mod batch;
+pub mod blocks;
 pub mod bulk_data;
 pub mod connection;
 pub mod entities;

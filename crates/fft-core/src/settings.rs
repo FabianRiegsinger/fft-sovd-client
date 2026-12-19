@@ -109,6 +109,18 @@ pub struct FlashSettings {
     pub confirm: bool,
     /// Read `sw.version` before and after flashing.
     pub check_version: bool,
+    /// Block sets (a folder or tar.gz of hex files, one per block): regex
+    /// whose `block` group (or first group) is the hex block id in a file
+    /// name. Empty = built-in detection, see [`crate::blockset`].
+    pub block_pattern: String,
+    /// Block sets: file extensions that hold a block (case does not matter).
+    pub block_extensions: Vec<String>,
+    /// Block sets: block ids that must all be there, e.g. `["01","02"]`.
+    /// Empty = no check.
+    pub expected_blocks: Vec<String>,
+    /// Block sets: the entity each block is flashed to. `{target}` is the
+    /// ECU you pick, `{block}` the block id (e.g. `1A`).
+    pub block_target: String,
 }
 
 impl Default for FlashSettings {
@@ -122,6 +134,10 @@ impl Default for FlashSettings {
             phase_timeout_secs: 0,
             confirm: true,
             check_version: true,
+            block_pattern: String::new(),
+            block_extensions: vec!["hex".into()],
+            expected_blocks: Vec::new(),
+            block_target: "{target}".into(),
         }
     }
 }

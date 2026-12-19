@@ -25,6 +25,14 @@ export interface Settings {
     phaseTimeoutSecs: number;
     confirm: boolean;
     checkVersion: boolean;
+    /** Block sets: regex whose `block` group (or first group) is the hex block id; "" = built-in. */
+    blockPattern: string;
+    /** Block sets: file extensions holding a block, e.g. ["hex"]. */
+    blockExtensions: string[];
+    /** Block sets: block ids that must all be there; [] = no check. */
+    expectedBlocks: string[];
+    /** Block sets: where each block goes; {target} and {block} are filled in. */
+    blockTarget: string;
   };
   logging: { enabled: boolean; path: string; details: boolean; cli: boolean };
   appearance: { theme: Theme; showDetails: boolean; autoReadValues: boolean };

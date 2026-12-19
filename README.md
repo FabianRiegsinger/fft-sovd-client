@@ -43,6 +43,15 @@ can be saved and reopened, and the CLI runs the same files.
 
 ![Batch flashing three ECUs](docs/screenshots/batch.webp)
 
+To flash one ECU block by block, drag a folder or `.tar.gz` of hex files onto
+the window (or use **Blocks…**). The hex id in each file name says which block
+it is (`BCM_0x1A.hex`, `BCM_block1A.hex`, `BCM_1A.hex`); the app lists the
+files in block order and refuses to flash while a file has no block, two files
+share one, or an expected block is missing. See
+[Flashing blocks](docs/cli.md#flashing-blocks-from-a-folder-or-targz).
+
+![Five hex files of an archive mapped to their blocks](docs/screenshots/blocks.webp)
+
 Settings: **Cmd+,** (macOS) or **Ctrl+,** (Windows, Linux). Activity log: **Cmd/Ctrl+L**.
 Dark mode follows the system.
 
@@ -62,6 +71,7 @@ fft-sovd data values components/bcm              # all data values of one ECU
 fft-sovd faults list components/bcm
 fft-sovd flash fw.bin --target bcm               # upload, prepare and flash
 fft-sovd batch plan.json                         # flash several ECUs from a plan
+fft-sovd flash-blocks fw.tar.gz -t bcm --dry-run # map hex files to blocks, then drop --dry-run
 ```
 
 Add `--json` for machine-readable output (exit code `0` on success, `1` on

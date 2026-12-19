@@ -93,6 +93,7 @@ Entities are written as `kind/id[/sub...]`, with kind `components`, `apps`,
 | `fft-sovd operations status|stop ENTITY ID EXEC` | Follow or stop an asynchronous run |
 | `fft-sovd flash PACKAGE -t TARGET [--upload-to ENTITY] [...]` | Upload, register, prepare and execute an update |
 | `fft-sovd batch PLAN.json [--dry-run] [--continue-on-error] [--no-version-check]` | Flash several ECUs in one run from a plan file (see [Batch flashing](#batch-flashing)) |
+| `fft-sovd flash-blocks FOLDER\|ARCHIVE -t TARGET [--dry-run] [--pattern RE] [--expect-blocks 01,02,...]` | Flash one ECU from a folder or `.tar.gz` of hex files, one per block (see [Flashing blocks](#flashing-blocks-from-a-folder-or-targz)) |
 | `fft-sovd snapshot COMPONENT [-o FILE\|DIR]` | Everything about one entity (offers, software version, all data values, faults) as one JSON document; the app's Export button writes the same |
 | `fft-sovd diff BEFORE [AFTER] [--entity ENTITY] [--exit-code]` | What changed between two snapshots, or since BEFORE (read the entity now): software version, data values, faults, offers. The app's Compare button does the same |
 | `fft-sovd bulk-data list\|download\|upload\|delete [--on ENTITY]` | Files an entity stores (uploaded packages, logs) by category; `delete CATEGORY --all` cleans up old uploads. The app's Files section does the same |
@@ -195,6 +196,77 @@ In the app, the Batch card under Flash does the same: **Add to batch** takes
 the package and target from the flash form, **Open…** / **Save…** read and
 write plan files (packages next to the plan are stored relative), and each
 step shows its progress, the version before and after, or why it failed.
+
+## Flashing blocks from a folder or .tar.gz
+
+`fft-sovd flash-blocks` (alias `blocks`) flashes one ECU from a folder or a
+`.tar.gz` / `.tgz` / `.tar` archive that holds one hex file per flash block.
+The hex id in each file name says which block a file is:
+
+| File name | Block | Why |
+|---|---|---|
+| `BCM_8W0907_0x1A.hex` | `0x1A` | a part written `0x..` wins |
+| `BCM_block1A.hex`, `BCM_blk1A.hex` | `0x1A` | so does `block..` / `blk..` |
+| `BCM_1A.hex` | `0x1A` | the only part of 2 to 8 hex digits |
+| `BCM_20241201_02.hex` (with `BCM_20241201_01.hex`, ...) | `0x02` | parts that every file shares (date, part number) are ignored |
+| `cafe_0040.hex` | `0x40` | a part with a digit beats a word like `CAFE` |
+| `BCM_app.hex` | none | reported, nothing is flashed |
+| `BCM_12_34.hex` (alone) | none | two candidates, reported |
+
+The name is split at every character that is not a letter or digit, and the
+extension is left out. Hidden files, macOS `._` files and `__MACOSX` are
+skipped; other files are listed as ignored; folders are searched 4 levels deep
+(an archive usually has one top folder).
+
+```sh
+fft-sovd flash-blocks ./BCM_4.3.0/ -t bcm --dry-run     # show the mapping, flash nothing
+fft-sovd flash-blocks BCM_4.3.0.tar.gz -t bcm --expect-blocks 01,02,03,1A,40
+fft-sovd flash-blocks fw.tgz -t bcm --pattern '_B(?P<block>[0-9A-F]{2})_'
+```
+
+The mapping is printed first, in block order:
+
+```text
+Archive BCM_4.3.0.tar.gz
+#  BLOCK  FILE                          SIZE       TARGET  NOTE
+1  0x01   BCM_4.3.0/BCM_8W0907_0x01.hex  64.0 KiB   bcm
+2  0x02   BCM_4.3.0/BCM_8W0907_0x02.hex  402.3 KiB  bcm
+...
+ignored  BCM_4.3.0/release-notes.pdf
+```
+
+Nothing is flashed when a hex file has no block id, two files have the same
+block, or a block of `--expect-blocks` (setting `flash.expectedBlocks`) is
+missing; the exit code is then 1. Otherwise each block is flashed like
+`fft-sovd flash`, one after the other, as a [batch](#batch-flashing) (same
+output, `--json` events, `--continue-on-error`, `--no-version-check`, activity
+log). The update on the server is named `bcm block 0x1A (BCM_8W0907_0x1A.hex)`.
+The hex files are uploaded as they are.
+
+Archives are unpacked into a temporary folder that is removed afterwards. Only
+plain files and folders are unpacked: entries with absolute paths or `..` stop
+the run, links and device files are skipped, and an archive may hold at most
+10,000 entries and 4 GiB.
+
+Options and settings:
+
+| Option | Setting | Default | |
+|---|---|---|---|
+| `--pattern RE` | `flash.blockPattern` | built-in rules above | Regex on the file name; its `block` group, or first group, is the hex id |
+| `--expect-blocks 01,02` | `flash.expectedBlocks` | no check | Blocks that must all be there |
+| `--ext hex,s19` | `flash.blockExtensions` | `["hex"]` | File types that hold a block |
+| `--block-target T` | `flash.blockTarget` | `{target}` | Entity each block goes to; `{target}` is `-t`, `{block}` the id (`1A`), e.g. `{target}-{block}` |
+
+`--upload-to`, `--updates-on`, `--category`, `--automated` / `--stepwise`
+work as for `flash`. List settings take JSON:
+`fft-sovd config set flash.expectedBlocks '["01","02","03","1A","40"]'`.
+
+In the app, drag a folder or archive anywhere onto the window, or use
+**Blocks…** in the Batch card. The card lists each block with its file, the
+problems that stop the run, and the ignored files; **Flash N blocks** runs it
+on the target ECU of the flash form (changing the target maps again). The
+block settings are under Settings → Block sets. Dropping a `.json` opens it as
+a batch plan; dropping any other single file makes it the flash package.
 
 ## Settings (shared with the app)
 

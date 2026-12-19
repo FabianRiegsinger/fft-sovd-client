@@ -329,7 +329,7 @@
     {/if}
   </div>
 
-  <Batch draft={{ package: packagePath, target: targetEntity, mode }} />
+  <Batch draft={{ package: packagePath, target: targetEntity, mode }} onPackage={(p) => { if (!running) packagePath = p; }} />
  </div>
 
  <div class="run">

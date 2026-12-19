@@ -166,6 +166,33 @@
         </section>
 
         <section>
+          <h3>Block sets</h3>
+          <p class="muted note">A folder or <code>.tar.gz</code> of hex files, one per flash block. Without a pattern the
+            block is the hex id in the file name: <code>BCM_0x1A.hex</code>, <code>BCM_block1A.hex</code> or the one
+            hex part in <code>BCM_1A.hex</code>.</p>
+          <label class="field">
+            <span>Block pattern (regex on the file name)</span>
+            <input bind:value={draft.flash.blockPattern} spellcheck="false" placeholder="built-in, e.g. _B(?P<block>[0-9A-F]{"{2}"})_" />
+          </label>
+          <div class="row">
+            <label class="field grow">
+              <span>Blocks that must be there</span>
+              <input value={draft.flash.expectedBlocks.join(", ")} spellcheck="false" placeholder="any, or e.g. 01, 02, 03, 1A, 40"
+                oninput={(e) => { if (draft) draft.flash.expectedBlocks = e.currentTarget.value.split(/[\s,]+/).filter((b) => b !== ""); }} />
+            </label>
+            <label class="field small">
+              <span>File types</span>
+              <input value={draft.flash.blockExtensions.join(", ")} spellcheck="false" placeholder="hex"
+                oninput={(e) => { if (draft) draft.flash.blockExtensions = e.currentTarget.value.split(/[\s,]+/).filter((b) => b !== ""); }} />
+            </label>
+          </div>
+          <label class="field">
+            <span>Flash each block to</span>
+            <input bind:value={draft.flash.blockTarget} spellcheck="false" placeholder="{'{target}'} (the ECU), or e.g. {'{target}-{block}'}" />
+          </label>
+        </section>
+
+        <section>
           <h3>Activity log</h3>
           <label class="check"><input type="checkbox" bind:checked={draft.logging.enabled} /> Write the activity log (usage, flashing, profiles)</label>
           <label class="field">

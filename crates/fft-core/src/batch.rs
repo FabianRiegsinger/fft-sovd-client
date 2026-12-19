@@ -58,6 +58,10 @@ pub struct BatchStep {
     /// Fail the step if the target does not report this `sw.version` afterwards.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expect_version: Option<String>,
+    /// Name of the update on the server (default: the package file name).
+    /// Block sets put the block id here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub update_name: Option<String>,
     #[serde(flatten)]
     pub options: StepOptions,
 }
@@ -238,7 +242,7 @@ impl BatchPlan {
                 .or_else(|| dflt.category.clone())
                 .unwrap_or_else(|| fallback.category.clone()),
             update_id: None,
-            update_name: None,
+            update_name: step.update_name.clone(),
             target_entity: step.target.trim().to_owned(),
             updates_entity,
             mode,
@@ -546,6 +550,7 @@ mod tests {
                 package: dir.join("pkgs/bcm.bin"),
                 target: "bcm".into(),
                 expect_version: None,
+                update_name: None,
                 options: StepOptions::default(),
             }],
             ..BatchPlan::default()

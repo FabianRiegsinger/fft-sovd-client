@@ -19,6 +19,7 @@ use sovd_client::models::DataCategory;
 use sovd_client::{DataQuery, EntityKind, EntityRef, FaultQuery, SovdClient};
 
 mod batch;
+mod blocks;
 mod bulk;
 mod config;
 mod diff;
@@ -289,6 +290,32 @@ Plan:
         after_help = "Examples:\n  fft-sovd batch release-4.3.json --dry-run\n  fft-sovd batch release-4.3.json\n  fft-sovd --server bench batch release-4.3.json --continue-on-error --log-file"
     )]
     Batch(BatchArgs),
+    /// Flash one ECU from a folder or .tar.gz of hex files, one file per block.
+    #[command(
+        name = "flash-blocks",
+        visible_alias = "blocks",
+        long_about = "Flash one ECU from a folder or a .tar.gz / .tgz / .tar archive that holds \
+one hex file per flash block. The block of each file is the hex id in its name. Archives \
+are unpacked into a temporary folder (absolute paths, `..` and links are refused) that is \
+removed afterwards; sub-folders, hidden files and macOS `._` files are skipped. The \
+mapping is printed first, in block order, and nothing is flashed if a hex file has no \
+block id, two files claim the same block, or a block of --expect-blocks is missing. Each \
+block is then flashed like `fft-sovd flash` (upload, register, prepare, execute), one after \
+the other, as a batch; the update on the server is named `<target> block 0x1A (<file>)`. \
+Use --dry-run to check the mapping without a server.
+
+How the block id is found (without --pattern):
+  - a name part written 0x1A, block1A or blk1A wins: BCM_0x1A_app.hex -> 0x1A
+  - otherwise the one part of 2-8 hex digits: BCM_1A.hex -> 0x1A
+    (parts every file shares, such as a date or part number, are ignored, and
+    parts with a digit beat words like CAFE)
+  - anything else is reported as not recognized
+--pattern (setting flash.blockPattern) is a regex on the file name; its `block` group, \
+or first group, is the hex id. flash.blockTarget sets where each block goes: `{target}` \
+(default) is the ECU from --target, `{block}` the id, e.g. `{target}-{block}`.",
+        after_help = "Examples:\n  fft-sovd flash-blocks ./release-4.3/ -t bcm --dry-run\n  fft-sovd flash-blocks bcm-4.3.tar.gz -t bcm --expect-blocks 01,02,03,04,05\n  fft-sovd flash-blocks fw.tgz -t bcm --pattern '_B(?P<block>[0-9A-F]{2})_'\n  fft-sovd flash-blocks fw.tgz -t bcm --upload-to apps/ota_manager --updates-on apps/ota_manager --log-file"
+    )]
+    FlashBlocks(BlocksArgs),
     /// Compare two snapshots, or a saved snapshot with the entity now.
     #[command(
         long_about = "Show what changed between two snapshots (from `fft-sovd snapshot` or the \
@@ -588,6 +615,54 @@ pub enum UpdatesCmd {
         #[arg(long)]
         on: Option<EntityArg>,
     },
+}
+
+#[derive(Debug, Args)]
+#[allow(clippy::struct_excessive_bools, reason = "command-line switches")]
+pub struct BlocksArgs {
+    /// A folder of hex files, or a .tar.gz / .tgz / .tar archive of them.
+    pub source: PathBuf,
+    /// The ECU (component id) to flash, e.g. bcm.
+    #[arg(long, short = 't')]
+    pub target: String,
+    /// Regex on the file name; its `block` group (or first group) is the hex
+    /// block id. [default: flash.blockPattern, else built-in detection]
+    #[arg(long)]
+    pub pattern: Option<String>,
+    /// Blocks that must all be there, e.g. 01,02,1A. [default: flash.expectedBlocks]
+    #[arg(long, value_delimiter = ',')]
+    pub expect_blocks: Vec<String>,
+    /// File extensions that hold a block. [default: flash.blockExtensions, else hex]
+    #[arg(long, value_delimiter = ',')]
+    pub ext: Vec<String>,
+    /// Entity each block is flashed to; {target} and {block} are filled in.
+    /// [default: flash.blockTarget, else {target}]
+    #[arg(long)]
+    pub block_target: Option<String>,
+    /// Entity whose bulk-data store receives the files. [default: flash.uploadTo]
+    #[arg(long)]
+    pub upload_to: Option<String>,
+    /// Entity that holds the updates collection. [default: flash.updatesOn]
+    #[arg(long)]
+    pub updates_on: Option<String>,
+    /// Bulk-data category. [default: flash.category]
+    #[arg(long)]
+    pub category: Option<String>,
+    /// Use one automated call per block instead of prepare + execute.
+    #[arg(long, conflicts_with = "stepwise")]
+    pub automated: bool,
+    /// Prepare, then execute, even if the settings choose automated.
+    #[arg(long)]
+    pub stepwise: bool,
+    /// Show the mapping and check it; flash nothing.
+    #[arg(long)]
+    pub dry_run: bool,
+    /// Flash the remaining blocks after one fails.
+    #[arg(long)]
+    pub continue_on_error: bool,
+    /// Do not read sw.version before and after each block.
+    #[arg(long)]
+    pub no_version_check: bool,
 }
 
 #[derive(Debug, Args)]
@@ -939,6 +1014,9 @@ pub async fn run(cli: &Cli, out: &mut impl Write) -> Result<(), CliError> {
         Command::Batch(args) if args.dry_run => {
             return batch::dry_run(args, &cli.settings()?, cli.json, out);
         }
+        Command::FlashBlocks(args) if args.dry_run => {
+            return blocks::dry_run(args, &cli.settings()?, cli.json, out);
+        }
         Command::Diff(args) if args.after.is_some() => {
             return diff::run(None, args, cli.json, out).await;
         }
@@ -1053,6 +1131,10 @@ impl Command {
             Self::Man { .. } => ("man", String::new()),
             Self::Diff(d) => ("diff", d.before.display().to_string()),
             Self::Batch(b) => ("batch", b.plan.display().to_string()),
+            Self::FlashBlocks(b) => (
+                "flash-blocks",
+                format!("{} -> {}", b.source.display(), b.target),
+            ),
             Self::Snapshot { entity, .. } => ("snapshot", path(&entity.0)),
             Self::Operations(o) => match o {
                 OperationsCmd::List { entity } => ("operations list", path(&entity.0)),
@@ -1194,6 +1276,9 @@ async fn run_command(
         }
         Command::Batch(args) => {
             batch::run(&client, args, settings, json, cli.verbose, log, out).await?;
+        }
+        Command::FlashBlocks(args) => {
+            blocks::run(&client, args, settings, json, cli.verbose, log, out).await?;
         }
         Command::Config(cmd) => config::run(cmd, json, out)?,
         Command::Servers(cmd) => config::servers(cmd, json, out)?,
