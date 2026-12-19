@@ -19,6 +19,7 @@ use sovd_client::models::DataCategory;
 use sovd_client::{DataQuery, EntityKind, EntityRef, FaultQuery, SovdClient};
 
 mod config;
+mod docs;
 mod flash;
 mod log;
 mod operations;
@@ -326,6 +327,33 @@ CLI only writes it with --log-file or the logging.cli setting.",
         after_help = "Examples:\n  fft-sovd log path\n  fft-sovd log show -n 100\n  fft-sovd log show --category profile\n  fft-sovd log show --source cli --grep bcm\n  fft-sovd log show --follow\n  fft-sovd log show --json | jq -r 'select(.category==\"profile\") | .text'"
     )]
     Log(LogCmd),
+    /// Print a shell completion script (bash, zsh, fish, powershell, elvish).
+    #[command(
+        long_about = "Print a completion script, so the shell completes commands, options and \
+values such as --category or --mode. The .deb packages install them already; for the \
+tarball, add one of the lines below to your shell setup.",
+        after_help = "Examples:\n  \
+# bash (~/.bashrc)\n  source <(fft-sovd completions bash)\n\n  \
+# zsh: into a directory on $fpath\n  fft-sovd completions zsh > ~/.zfunc/_fft-sovd\n\n  \
+# fish\n  fft-sovd completions fish > ~/.config/fish/completions/fft-sovd.fish\n\n  \
+# PowerShell ($PROFILE)\n  fft-sovd completions powershell | Out-String | Invoke-Expression"
+    )]
+    Completions {
+        #[arg(value_enum)]
+        shell: clap_complete::Shell,
+    },
+    /// Print the manual page, or write one page per command into a directory.
+    #[command(
+        long_about = "Print the fft-sovd(1) manual page in roff, or with --dir write one page \
+per command (fft-sovd-flash.1, fft-sovd-log-show.1, ...). The .deb packages install \
+them, so `man fft-sovd` works after installing.",
+        after_help = "Examples:\n  fft-sovd man | man -l -\n  fft-sovd man --dir ~/.local/share/man/man1"
+    )]
+    Man {
+        /// Write every page into this directory instead of printing the main page.
+        #[arg(long, short = 'd')]
+        dir: Option<PathBuf>,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -719,6 +747,8 @@ pub async fn run(cli: &Cli, out: &mut impl Write) -> Result<(), CliError> {
     match &cli.command {
         Command::Config(cmd) => return config::run(cmd, cli.json, out),
         Command::Log(cmd) => return log::run(cli, cmd, out).await,
+        Command::Completions { shell } => return docs::completions(*shell, out),
+        Command::Man { dir } => return docs::man(dir.as_deref(), out),
         _ => {}
     }
     let settings = cli.settings();
@@ -816,6 +846,8 @@ impl Command {
             Self::Flash(f) => ("flash", format!("{} -> {}", f.package.display(), f.target)),
             Self::Config(_) => ("config", String::new()),
             Self::Log(_) => ("log", String::new()),
+            Self::Completions { .. } => ("completions", String::new()),
+            Self::Man { .. } => ("man", String::new()),
             Self::Snapshot { entity, .. } => ("snapshot", path(&entity.0)),
             Self::Operations(o) => match o {
                 OperationsCmd::List { entity } => ("operations list", path(&entity.0)),
@@ -937,6 +969,8 @@ async fn run_command(
         }
         Command::Config(cmd) => config::run(cmd, json, out)?,
         Command::Log(cmd) => log::run(cli, cmd, out).await?,
+        Command::Completions { shell } => docs::completions(*shell, out)?,
+        Command::Man { dir } => docs::man(dir.as_deref(), out)?,
         Command::Snapshot { entity, output } => {
             run_snapshot(&client, &entity.0, output.as_deref(), json, out).await?;
         }

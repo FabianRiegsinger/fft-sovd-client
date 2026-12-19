@@ -57,6 +57,17 @@ machine without a desktop session, e.g. a test bench or CI runner.
 - **From source (Linux, macOS):** `cargo install --path apps/cli`, or
   `cargo build --release -p fft-sovd-cli` (binary at `target/release/fft-sovd`).
 
+The .deb also installs man pages (`man fft-sovd`, `man fft-sovd-flash`, one
+per command) and completions for bash, zsh and fish. With the tarball or a
+source build, set them up from the binary itself:
+
+```sh
+source <(fft-sovd completions bash)                       # ~/.bashrc
+fft-sovd completions zsh > ~/.zfunc/_fft-sovd             # a dir on $fpath
+fft-sovd completions fish > ~/.config/fish/completions/fft-sovd.fish
+fft-sovd man --dir ~/.local/share/man/man1                # then: man fft-sovd
+```
+
 ### Connect
 
 | Option | Env | Default | |
@@ -99,6 +110,7 @@ Entities are written as `kind/id[/sub...]`, with kind `components`, `apps`,
 | `fft-sovd snapshot COMPONENT [-o FILE\|DIR]` | Everything about one entity (offers, software version, all data values, faults) as one JSON document; the app's Export button writes the same |
 | `fft-sovd updates list\|show ID\|delete ID...\|prune [--on ENTITY]` | Updates registered on the server; `prune` deletes completed and failed ones |
 | `fft-sovd config show\|get\|set\|reset\|path` | Settings shared with the desktop app |
+| `fft-sovd completions bash\|zsh\|fish\|powershell\|elvish` / `fft-sovd man [--dir DIR]` | Shell completions and man pages, generated from the same definitions as `--help` |
 | `fft-sovd log show [-n N] [--category K] [--source app\|cli] [--grep TEXT] [--follow]` | Read the activity log the app and the CLI write; `log path` prints where it is |
 
 `fft-sovd --help` explains the workflow, entity paths and environment
