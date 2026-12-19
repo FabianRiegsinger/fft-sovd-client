@@ -1175,6 +1175,7 @@ name = "fft-sovd-client-desktop"
 version = "0.1.0"
 dependencies = [
  "fft-core",
+ "futures-util",
  "serde",
  "serde_json",
  "sovd-client",

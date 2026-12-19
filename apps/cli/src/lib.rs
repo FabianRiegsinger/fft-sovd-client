@@ -18,6 +18,7 @@ use serde::Serialize;
 use sovd_client::models::DataCategory;
 use sovd_client::{DataQuery, EntityKind, EntityRef, FaultQuery, SovdClient};
 
+mod bulk;
 mod config;
 mod docs;
 mod flash;
@@ -263,6 +264,18 @@ collection; default: the flash.updatesOn setting, else vehicle level.",
         after_help = "Examples:\n  fft-sovd updates list\n  fft-sovd updates show fw.bin-1797639606450\n  fft-sovd updates prune\n  fft-sovd updates list --on apps/ota_manager --json"
     )]
     Updates(UpdatesCmd),
+    /// List, download, upload and delete the files an entity stores.
+    #[command(subcommand, name = "bulk-data", visible_alias = "files")]
+    #[command(
+        long_about = "Bulk data are the files an entity stores, grouped into categories: \
+the packages `flash` uploads (category updates), logs, calibration sets. `flash` never \
+removes its uploads, so they pile up like updates do; `bulk-data delete` cleans them \
+up. --on picks the entity; default: the flash.uploadTo setting, else \
+apps/update-example, i.e. where `flash` uploads. The desktop app's Files card shows \
+the same.",
+        after_help = "Examples:\n  fft-sovd bulk-data list\n  fft-sovd bulk-data list updates --on apps/ota_manager --json\n  fft-sovd bulk-data download updates fw.bin -o /tmp/\n  fft-sovd bulk-data upload calib.bin --category calibration\n  fft-sovd bulk-data delete updates fw.bin\n  fft-sovd bulk-data delete updates --all"
+    )]
+    BulkData(BulkCmd),
     /// List and run operations (routines such as a self test or an ECU reset).
     #[command(subcommand)]
     #[command(
@@ -514,6 +527,58 @@ pub enum UpdatesCmd {
 }
 
 #[derive(Debug, Subcommand)]
+pub enum BulkCmd {
+    /// The categories the entity stores files in.
+    Categories {
+        /// Entity holding the files, e.g. apps/update-example.
+        #[arg(long)]
+        on: Option<EntityArg>,
+    },
+    /// Every file with its size, creation time and hash, in one category or all.
+    #[command(visible_alias = "ls")]
+    List {
+        /// Only this category, e.g. updates. Default: every category.
+        category: Option<String>,
+        #[arg(long)]
+        on: Option<EntityArg>,
+    },
+    /// Save one file. Without -o it goes to ./ID.
+    Download {
+        category: String,
+        id: String,
+        /// File to write, or a directory to write ID into.
+        #[arg(long, short = 'o')]
+        output: Option<PathBuf>,
+        #[arg(long)]
+        on: Option<EntityArg>,
+    },
+    /// Upload a file (the first step of `flash`, on its own).
+    Upload {
+        file: PathBuf,
+        /// Category to upload into. [default: flash.category, else updates]
+        #[arg(long, short = 'c')]
+        category: Option<String>,
+        /// Id to store it under. [default: the file name]
+        #[arg(long)]
+        id: Option<String>,
+        #[arg(long)]
+        on: Option<EntityArg>,
+    },
+    /// Delete files by id, or every file of a category with --all.
+    #[command(visible_alias = "rm")]
+    Delete {
+        category: String,
+        #[arg(required_unless_present = "all", conflicts_with = "all")]
+        ids: Vec<String>,
+        /// Delete every file in CATEGORY.
+        #[arg(long)]
+        all: bool,
+        #[arg(long)]
+        on: Option<EntityArg>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
 pub enum ConfigCmd {
     /// Print where the settings file is.
     Path,
@@ -717,6 +782,10 @@ pub enum CliError {
     Usage(String),
     #[error("operation {0}")]
     Operation(String),
+    #[error("upload: {0}")]
+    Upload(#[from] sovd_client::updates::UploadError),
+    #[error("{0}")]
+    Failed(String),
 }
 
 /// Builds the client: discovers the SOVD version unless `--no-discover`.
@@ -874,6 +943,26 @@ impl Command {
                     format!("{} {id} {execution}", path(&entity.0)),
                 ),
             },
+            Self::BulkData(b) => match b {
+                BulkCmd::Categories { .. } => ("bulk-data categories", String::new()),
+                BulkCmd::List { category, .. } => {
+                    ("bulk-data list", category.clone().unwrap_or_default())
+                }
+                BulkCmd::Download { category, id, .. } => {
+                    ("bulk-data download", format!("{category}/{id}"))
+                }
+                BulkCmd::Upload { file, .. } => ("bulk-data upload", file.display().to_string()),
+                BulkCmd::Delete {
+                    category, ids, all, ..
+                } => (
+                    "bulk-data delete",
+                    if *all {
+                        format!("{category} --all")
+                    } else {
+                        format!("{category} {}", ids.join(" "))
+                    },
+                ),
+            },
             Self::Updates(u) => match u {
                 UpdatesCmd::List { .. } => ("updates list", String::new()),
                 UpdatesCmd::Show { id, .. } => ("updates show", id.clone()),
@@ -975,6 +1064,7 @@ async fn run_command(
             run_snapshot(&client, &entity.0, output.as_deref(), json, out).await?;
         }
         Command::Updates(cmd) => updates::run(&client, cmd, settings, json, out).await?,
+        Command::BulkData(cmd) => bulk::run(&client, cmd, settings, json, out).await?,
         Command::Operations(cmd) => operations::run(&client, cmd, json, out).await?,
     }
     Ok(())

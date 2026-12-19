@@ -19,6 +19,7 @@
 //! # }
 //! ```
 
+pub mod bulk_data;
 mod client;
 mod entity;
 mod error;

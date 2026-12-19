@@ -450,3 +450,42 @@ async fn log_show_reads_back_what_a_run_wrote() {
         .starts_with("No matching log entries"));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[tokio::test]
+async fn bulk_data_list_and_delete() {
+    let s = server().await;
+    Mock::given(method("GET"))
+        .and(path("/sovd/v1/apps/update-example/bulk-data"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "items": ["updates"] })))
+        .mount(&s)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/sovd/v1/apps/update-example/bulk-data/updates"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "items": [
+            { "id": "fw.bin", "mimetype": "application/octet-stream", "size": 300_000 }
+        ]})))
+        .mount(&s)
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path(
+            "/sovd/v1/apps/update-example/bulk-data/updates/fw.bin",
+        ))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&s)
+        .await;
+
+    let table = fft_sovd(&s, &["--no-config", "bulk-data", "list"]).await;
+    assert_eq!(
+        table,
+        "CATEGORY  ID      SIZE    CREATED  HASH\nupdates   fw.bin  293 KB\n"
+    );
+    let out = fft_sovd(&s, &["--no-config", "files", "ls", "updates", "--json"]).await;
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v[0]["category"], "updates");
+    assert_eq!(v[0]["size"], 300_000);
+    assert_eq!(
+        fft_sovd(&s, &["--no-config", "bulk-data", "rm", "updates", "fw.bin"]).await,
+        "Deleted updates/fw.bin\n"
+    );
+}
