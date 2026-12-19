@@ -41,6 +41,30 @@ export interface DataEntry extends DataMeta {
   error?: string;
 }
 
+/** One file in a bulk-data category (`fft-sovd bulk-data list --json`). */
+export interface BulkFile {
+  id: string;
+  mimetype: string;
+  name?: string;
+  size?: number;
+  creation_date?: string;
+  last_modified?: string;
+  hash?: string;
+  hash_algorithm?: string;
+  tags?: string[];
+}
+
+export interface BulkCategory {
+  category: string;
+  files: BulkFile[];
+  error: string | null;
+}
+
+export interface DeleteBulkResult {
+  deleted_ids: string[];
+  errors: { id: string; error: { message: string } }[];
+}
+
 /** One activity log line (`fft-sovd log show --json`). */
 export interface ActivityEntry {
   time: string;
@@ -191,6 +215,20 @@ export const api = {
   logFilePath: () => invoke<string | null>("log_file_path"),
   /** Shows the activity log in Finder / the file manager. */
   revealLogFile: () => invoke<void>("reveal_log_file"),
+  /** `fft-sovd bulk-data list --on ENTITY`: every category with its files. */
+  listBulkData: (entity: EntityRef) => invoke<BulkCategory[]>("list_bulk_data", { entity }),
+  /** `fft-sovd bulk-data download CATEGORY ID -o PATH`: returns the bytes written. */
+  downloadBulkData: (entity: EntityRef, category: string, id: string, path: string) =>
+    invoke<number>("download_bulk_data", { entity, category, id, path }),
+  /** `fft-sovd bulk-data upload FILE --category CATEGORY`: returns the bulk-data:// URI. */
+  uploadBulkData: (entity: EntityRef, category: string, path: string) =>
+    invoke<string>("upload_bulk_data", { entity, category, path }),
+  /** `fft-sovd bulk-data delete CATEGORY ID` */
+  deleteBulkData: (entity: EntityRef, category: string, id: string) =>
+    invoke<void>("delete_bulk_data", { entity, category, id }),
+  /** `fft-sovd bulk-data delete CATEGORY --all` */
+  deleteBulkCategory: (entity: EntityRef, category: string) =>
+    invoke<DeleteBulkResult>("delete_bulk_data_category", { entity, category }),
   /** `fft-sovd log show -n MAX [--source ..] [--category ..] [--grep ..]` */
   readActivity: (q: { max: number; sources: string[]; categories: string[]; contains: string | null }) =>
     invoke<ActivityView>("read_activity", q),

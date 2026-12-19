@@ -9,6 +9,7 @@
   import { refreshSummary, select, selectedRef, vehicle } from "../lib/connection.svelte";
   import { prefs } from "../lib/settings.svelte";
   import Operations from "./Operations.svelte";
+  import BulkData from "./BulkData.svelte";
 
   // Resource collections as the server names them in an entity's body.
   const COLLECTIONS = [
@@ -40,6 +41,7 @@
   const hasData = $derived(offers.includes("data"));
   const hasFaults = $derived(offers.includes("faults"));
   const hasOperations = $derived(offers.includes("operations"));
+  const hasBulkData = $derived(offers.includes("bulk-data"));
   const groups = $derived.by(() => {
     const by = new Map<string, DataMeta[]>();
     for (const d of data) by.set(d.category, [...(by.get(d.category) ?? []), d]);
@@ -295,6 +297,11 @@
     {#if hasOperations && details}
       {@const ref = selectedRef()}
       {#if ref}<Operations entity={ref} />{/if}
+    {/if}
+
+    {#if hasBulkData && details}
+      {@const ref = selectedRef()}
+      {#if ref}<BulkData entity={ref} />{/if}
     {/if}
 
     {#if hasFaults || loading}

@@ -41,6 +41,10 @@ pub enum Error {
         source: serde_json::Error,
     },
 
+    /// A local file could not be written, e.g. a download target.
+    #[error("file error: {0}")]
+    Io(#[from] std::io::Error),
+
     /// The server's `version-info` listed no SOVD version the caller accepts.
     #[error("server offers no matching SOVD version (offered: {offered:?})")]
     NoMatchingVersion { offered: Vec<String> },
