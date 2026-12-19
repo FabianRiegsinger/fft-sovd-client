@@ -1,6 +1,6 @@
 <script lang="ts">
   // One window: server bar on top; when connected, components on the left,
-  // the selected component in the middle and flashing on the right.
+  // the selected component, app or area in the middle and flashing on the right.
   import { api, errorText } from "./lib/api";
   import { connection, host, loadComponents, vehicle } from "./lib/connection.svelte";
   import ComponentList from "./views/ComponentList.svelte";

@@ -1,17 +1,26 @@
 <script lang="ts">
-  // Middle column: everything about the selected component on one page:
-  // what it offers, all data values and all faults.
+  // Middle column: everything about the selected entity (component, app or
+  // area) on one page: what it offers, related entities, data and faults.
   import {
-    api, component, errorText, valueText,
-    type DataMeta, type EntityDetails, type Fault, type FaultDetail,
+    api, errorText, refFromHref, valueText,
+    type Component, type DataMeta, type EntityDetails, type Fault, type FaultDetail,
   } from "../lib/api";
-  import { vehicle } from "../lib/connection.svelte";
+  import type { EntityKind, EntityRef } from "../lib/flash";
+  import { select, selectedRef, vehicle } from "../lib/connection.svelte";
   import { prefs } from "../lib/settings.svelte";
 
+  // Resource collections as the server names them in an entity's body.
   const COLLECTIONS = [
-    "data", "faults", "bulk_data", "updates", "operations", "configurations",
-    "modes", "locks", "logs", "subcomponents", "hosts", "data_lists",
+    "data", "faults", "bulk-data", "updates", "operations", "configurations",
+    "modes", "locks", "logs", "subcomponents", "hosts", "contains", "data-lists",
   ];
+  // Child collections listed under "Related" (`fft-sovd children`).
+  const CHILDREN = ["hosts", "contains", "subcomponents"] as const;
+  // Links to a single related entity.
+  const LINKS: Record<string, string> = { "is-located-on": "Runs on", "belongs-to": "Belongs to" };
+  const PLURAL: Record<EntityKind, string> = { component: "components", app: "apps", area: "areas", function: "functions" };
+
+  interface Related { label: string; ref: EntityRef; name: string }
 
   let details = $state<EntityDetails | null>(null);
   let data = $state<DataMeta[]>([]);
@@ -22,9 +31,13 @@
   let loading = $state(false);
   let error = $state<string | null>(null);
   let readAt = $state<string | null>(null);
+  let related = $state<Related[]>([]);
 
-  const summary = $derived(vehicle.components.find((c) => c.id === vehicle.selected));
+  const kind = $derived(vehicle.selectedKind);
+  const summary = $derived(kind === "component" ? vehicle.components.find((c) => c.id === vehicle.selected) : undefined);
   const offers = $derived(details ? COLLECTIONS.filter((k) => typeof details?.[k] === "string") : []);
+  const hasData = $derived(offers.includes("data"));
+  const hasFaults = $derived(offers.includes("faults"));
   const groups = $derived.by(() => {
     const by = new Map<string, DataMeta[]>();
     for (const d of data) by.set(d.category, [...(by.get(d.category) ?? []), d]);
@@ -33,12 +46,38 @@
 
   // Reload whenever the selection changes.
   $effect(() => {
-    const id = vehicle.selected;
+    const ref = selectedRef();
     void vehicle.revision;
-    if (id) load(id);
+    if (ref) load(ref);
   });
 
-  async function load(id: string) {
+  const current = (ref: EntityRef) => vehicle.selected === ref.id && vehicle.selectedKind === ref.kind;
+
+  function nameOf(ref: EntityRef): string {
+    const pool: Component[] = ref.kind === "component" ? vehicle.components : ref.kind === "app" ? vehicle.apps : ref.kind === "area" ? vehicle.areas : [];
+    return pool.find((c) => c.id === ref.id)?.name ?? ref.id;
+  }
+
+  async function loadRelated(ref: EntityRef, d: EntityDetails): Promise<Related[]> {
+    const out: Related[] = [];
+    for (const [key, label] of Object.entries(LINKS)) {
+      const r = refFromHref(d[key] as string | undefined);
+      if (r) out.push({ label, ref: r, name: nameOf(r) });
+    }
+    const lists = await Promise.all(
+      CHILDREN.filter((rel) => typeof d[rel] === "string").map(async (rel) => {
+        const items = await api.listChildren(ref, rel).catch(() => [] as Component[]);
+        const label = rel === "hosts" ? "Hosts" : rel === "contains" ? "Contains" : "Subcomponent";
+        return items.flatMap((c) => {
+          const r = refFromHref(c.href) ?? { kind: rel === "subcomponents" ? "component" : "app", id: c.id } as EntityRef;
+          return [{ label, ref: r, name: c.name || c.id }];
+        });
+      }),
+    );
+    return [...out, ...lists.flat()];
+  }
+
+  async function load(ref: EntityRef) {
     loading = true;
     error = null;
     details = null;
@@ -47,27 +86,30 @@
     faults = null;
     openFault = null;
     faultDetail = {};
-    const ent = component(id);
+    related = [];
+    readAt = null;
     try {
-      const [d, list, f] = await Promise.all([
-        api.entityDetails(ent),
-        api.listData(ent).catch(() => [] as DataMeta[]),
-        api.listFaults(ent).catch(() => null),
-      ]);
-      if (vehicle.selected !== id) return;
+      const d = await api.entityDetails(ref);
+      if (!current(ref)) return;
       details = d;
+      const [list, f, rel] = await Promise.all([
+        typeof d.data === "string" ? api.listData(ref).catch(() => [] as DataMeta[]) : Promise.resolve([] as DataMeta[]),
+        typeof d.faults === "string" ? api.listFaults(ref).catch(() => null) : Promise.resolve(null),
+        loadRelated(ref, d),
+      ]);
+      if (!current(ref)) return;
       data = list;
       faults = f;
-      if (prefs.value?.appearance.autoReadValues ?? true) await readValues(id);
+      related = rel;
+      if (prefs.value?.appearance.autoReadValues ?? true) await readValues(ref);
     } catch (e) {
-      if (vehicle.selected === id) error = errorText(e);
+      if (current(ref)) error = errorText(e);
     } finally {
-      if (vehicle.selected === id) loading = false;
+      if (current(ref)) loading = false;
     }
   }
 
-  async function readValues(id: string) {
-    const ent = component(id);
+  async function readValues(ent: EntityRef) {
     const results = await Promise.all(
       data.map(async (d) => {
         try {
@@ -78,25 +120,26 @@
         }
       }),
     );
-    if (vehicle.selected !== id) return;
+    if (!current(ent)) return;
     values = Object.fromEntries(results);
     readAt = new Date().toLocaleTimeString();
   }
 
   let exported = $state<string | null>(null);
   async function exportSnapshot() {
-    const id = vehicle.selected;
-    if (!id) return;
+    const ref = selectedRef();
+    if (!ref) return;
+    const id = ref.id;
     const { save } = await import("@tauri-apps/plugin-dialog");
     const stamp = new Date().toISOString().slice(0, 19).replace(/[-:]/g, "");
     const path = await save({
-      title: "Export component snapshot",
+      title: `Export ${ref.kind} snapshot`,
       defaultPath: `${id}-${stamp}Z.json`,
       filters: [{ name: "JSON", extensions: ["json"] }],
     });
     if (!path) return;
     try {
-      exported = await api.saveSnapshot(component(id), path);
+      exported = await api.saveSnapshot(ref, path);
       setTimeout(() => (exported = null), 4000);
     } catch (e) {
       error = errorText(e);
@@ -105,9 +148,10 @@
 
   async function toggleFault(code: string) {
     openFault = openFault === code ? null : code;
-    if (!openFault || faultDetail[code] || !vehicle.selected) return;
+    const ref = selectedRef();
+    if (!openFault || faultDetail[code] || !ref) return;
     try {
-      faultDetail[code] = await api.getFault(component(vehicle.selected), code);
+      faultDetail[code] = await api.getFault(ref, code);
     } catch (e) {
       faultDetail[code] = errorText(e);
     }
@@ -122,47 +166,61 @@
 </script>
 
 {#if !vehicle.selected}
-  <div class="card muted">Select a component on the left.</div>
+  <div class="card muted">Select a component, app or area on the left.</div>
 {:else}
   <div class="stack">
     <div class="card header">
       <div class="title">
         <div>
           <h1>{details?.name ?? summary?.name ?? vehicle.selected}</h1>
-          <p class="mono muted">components/{vehicle.selected}</p>
+          <p class="mono muted">{PLURAL[kind]}/{vehicle.selected}</p>
         </div>
         <div class="head-actions">
           <button onclick={exportSnapshot} disabled={loading || !details} title="Save offers, software version, all data values and faults as JSON (fft-sovd snapshot)">
             {exported ? "Saved" : "Export"}
           </button>
-          <button onclick={() => vehicle.selected && load(vehicle.selected)} disabled={loading}>
+          <button onclick={() => { const r = selectedRef(); if (r) load(r); }} disabled={loading}>
             {loading ? "Reading…" : "Refresh"}
           </button>
         </div>
       </div>
       <div class="facts">
-        <div><span class="k">Software</span><span class="v mono">{summary?.version ?? "unknown"}</span></div>
-        <div><span class="k">Data</span><span class="v">{data.length}</span></div>
-        <div><span class="k">Faults</span><span class="v" class:bad={!!faults?.length}>{faults?.length ?? "–"}</span></div>
+        {#if kind === "component"}
+          <div><span class="k">Software</span><span class="v mono">{summary?.version ?? "unknown"}</span></div>
+        {/if}
+        {#if hasData}<div><span class="k">Data</span><span class="v">{data.length}</span></div>{/if}
+        {#if hasFaults}<div><span class="k">Faults</span><span class="v" class:bad={!!faults?.length}>{faults?.length ?? "–"}</span></div>{/if}
         {#each Object.entries(details?.variant ?? {}) as [k, v]}
           <div><span class="k">{k}</span><span class="v mono">{valueText(v)}</span></div>
         {/each}
       </div>
       {#if offers.length}
         <div class="offers">
-          {#each offers as o}<span class="tag">{o.replace("_", "-")}</span>{/each}
+          {#each offers as o}<span class="tag">{o}</span>{/each}
+        </div>
+      {/if}
+      {#if related.length}
+        <div class="related">
+          {#each related as r (r.label + r.ref.kind + r.ref.id)}
+            <button class="rel" onclick={() => select(r.ref)} title="Open {PLURAL[r.ref.kind]}/{r.ref.id}">
+              <span class="rk">{r.label}</span>
+              <span class="rn">{r.name}</span>
+              <span class="rt">{r.ref.kind}</span>
+            </button>
+          {/each}
         </div>
       {/if}
       {#if error}<p class="error">{error}</p>{/if}
     </div>
 
+    {#if hasData || loading}
     <div class="card">
       <div class="section-head">
         <h2>Data</h2>
         <span class="muted small">
           {readAt ? `read at ${readAt}` : ""}
           {#if data.length}
-            <button class="mini" onclick={() => vehicle.selected && readValues(vehicle.selected)}>{readAt ? "Read again" : "Read values"}</button>
+            <button class="mini" onclick={() => { const r = selectedRef(); if (r) readValues(r); }}>{readAt ? "Read again" : "Read values"}</button>
           {/if}
         </span>
       </div>
@@ -186,11 +244,13 @@
         </table>
       {/if}
     </div>
+    {/if}
 
+    {#if hasFaults || loading}
     <div class="card">
       <div class="section-head"><h2>Faults</h2></div>
       {#if faults === null}
-        <p class="muted small">{loading ? "Loading…" : "This component has no faults resource."}</p>
+        <p class="muted small">{loading ? "Loading…" : "Faults could not be read."}</p>
       {:else if faults.length === 0}
         <p class="ok small">No faults stored.</p>
       {:else}
@@ -223,6 +283,7 @@
         </ul>
       {/if}
     </div>
+    {/if}
   </div>
 {/if}
 
@@ -243,6 +304,14 @@
     font-size: 11px; padding: 2px 8px; border-radius: 999px;
     background: var(--surface-2); border: 1px solid var(--glass-border); color: var(--text-muted);
   }
+  .related { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+  .rel {
+    height: auto; display: flex; align-items: center; gap: 6px; padding: 4px 10px 4px 8px;
+    border-radius: 999px; font-size: 12px; background: var(--surface-2); box-shadow: none;
+  }
+  .rel .rk { color: var(--text-muted); font-size: 11px; }
+  .rel .rn { font-weight: 600; }
+  .rel .rt { font-size: 10.5px; color: var(--accent); }
   .section-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }
   .small { font-size: 12.5px; margin: 0; }
   .mini { height: 24px; padding: 0 10px; font-size: 11.5px; margin-left: 8px; }

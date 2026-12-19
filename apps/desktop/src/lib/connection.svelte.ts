@@ -1,6 +1,7 @@
 // App-wide state (Svelte 5 runes): the connection, the server's components
 // and the one that is selected. Every panel reads from here.
 import { api, type Component, type ConnectionInfo } from "./api";
+import type { EntityKind, EntityRef } from "./flash";
 
 export interface ComponentSummary extends Component {
   /** undefined = not read yet, null = the component reports none */
@@ -15,21 +16,46 @@ export const vehicle = $state<{
   components: ComponentSummary[];
   loading: boolean;
   error: string | null;
+  /** Kind of the selected entity; `selected` is its id. */
+  selectedKind: EntityKind;
   selected: string | null;
+  apps: Component[];
+  areas: Component[];
   /** Bumped when the selected component changed on the server (e.g. flashed). */
   revision: number;
   /** Bumped when the server's updates collection changed (a flash ended). */
   updatesRevision: number;
-}>({ components: [], loading: false, error: null, selected: null, revision: 0, updatesRevision: 0 });
+}>({
+  components: [], loading: false, error: null, selectedKind: "component", selected: null,
+  apps: [], areas: [], revision: 0, updatesRevision: 0,
+});
+
+/** The selected entity, or null. */
+export function selectedRef(): EntityRef | null {
+  return vehicle.selected ? { kind: vehicle.selectedKind, id: vehicle.selected } : null;
+}
+
+export function select(ref: EntityRef) {
+  vehicle.selectedKind = ref.kind;
+  vehicle.selected = ref.id;
+}
 
 /** Loads the components, then each one's software version and fault count. */
 export async function loadComponents() {
   vehicle.loading = true;
   vehicle.error = null;
   try {
-    const list = await api.listComponents();
+    const [list, apps, areas] = await Promise.all([
+      api.listComponents(),
+      api.listEntities("app").catch(() => [] as Component[]),
+      api.listEntities("area").catch(() => [] as Component[]),
+    ]);
     vehicle.components = list.map((c) => ({ ...c }));
-    if (!vehicle.selected || !list.some((c) => c.id === vehicle.selected)) {
+    vehicle.apps = apps;
+    vehicle.areas = areas;
+    const pool = { component: list, app: apps, area: areas, function: [] as Component[] }[vehicle.selectedKind];
+    if (!vehicle.selected || !pool.some((c) => c.id === vehicle.selected)) {
+      vehicle.selectedKind = "component";
       vehicle.selected = list[0]?.id ?? null;
     }
   } catch (e) {

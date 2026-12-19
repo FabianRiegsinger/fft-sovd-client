@@ -141,3 +141,27 @@ pub async fn save_snapshot(
         )
         .await
 }
+
+/// `fft-sovd children ENTITY subcomponents|hosts|contains`
+#[tauri::command]
+pub async fn list_children(
+    state: State<'_, AppState>,
+    entity: EntityRef,
+    relation: String,
+) -> CommandResult<Vec<EntityReference>> {
+    state
+        .track(
+            "children",
+            &format!("{} {relation}", path(&entity)),
+            async {
+                let client = state.client().await?;
+                Ok(match relation.as_str() {
+                    "hosts" => client.hosts(&entity).await?,
+                    "contains" => client.contains(&entity).await?,
+                    "subcomponents" => client.subcomponents(&entity).await?,
+                    other => return Err(CommandError::Sovd(format!("unknown relation {other:?}"))),
+                })
+            },
+        )
+        .await
+}

@@ -16,6 +16,7 @@ export interface ConnectionInfo {
 export interface Component {
   id: string;
   name: string;
+  href?: string;
   tags?: string[];
 }
 
@@ -71,6 +72,16 @@ export function errorText(e: unknown): string {
 
 export const component = (id: string): EntityRef => ({ kind: "component", id });
 
+/** Entity from a SOVD href, e.g. `.../v1/apps/engine_control` -> app engine_control. */
+export function refFromHref(href: string | undefined | null): EntityRef | null {
+  const m = /\/(components|apps|areas|functions)\/([^/?#]+)\/?$/.exec(href ?? "");
+  if (!m) return null;
+  const kind = ({ components: "component", apps: "app", areas: "area", functions: "function" } as const)[
+    m[1] as "components" | "apps" | "areas" | "functions"
+  ];
+  return { kind, id: decodeURIComponent(m[2]) };
+}
+
 export const api = {
   /** `fft-sovd info`. `url` is the server root or the versioned base URI. */
   connect: (baseUrl: string) => invoke<ConnectionInfo>("connect", { baseUrl }),
@@ -80,6 +91,9 @@ export const api = {
   listComponents: () => invoke<Component[]>("list_components"),
   /** `fft-sovd list components|apps|areas` */
   listEntities: (kind: EntityKind) => invoke<Component[]>("list_entities", { kind }),
+  /** `fft-sovd children ENTITY subcomponents|hosts|contains` */
+  listChildren: (entity: EntityRef, relation: "subcomponents" | "hosts" | "contains") =>
+    invoke<Component[]>("list_children", { entity, relation }),
   /** `fft-sovd entity ENTITY` */
   entityDetails: (entity: EntityRef) => invoke<EntityDetails>("entity_details", { entity }),
   /** `fft-sovd data list ENTITY` */
