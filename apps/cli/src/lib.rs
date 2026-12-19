@@ -21,6 +21,7 @@ use sovd_client::{DataQuery, EntityKind, EntityRef, FaultQuery, SovdClient};
 mod config;
 mod flash;
 mod table;
+mod updates;
 
 use table::Table;
 
@@ -218,6 +219,17 @@ after flashing. Prints \"unknown\" (or null with --json) if the component has no
     /// Read faults (diagnostic trouble codes).
     #[command(subcommand)]
     Faults(FaultsCmd),
+    /// List, inspect and delete the updates registered on the server.
+    #[command(subcommand)]
+    #[command(
+        long_about = "List, inspect and delete the update packages registered on the server \
+(the updates collection that `flash` registers into). Each flash run registers a new \
+update, so finished ones pile up; `updates prune` deletes every completed or failed one. \
+The desktop app's Flash panel shows the same list. --on picks the entity that holds the \
+collection; default: the flash.updatesOn setting, else vehicle level.",
+        after_help = "Examples:\n  fft-sovd updates list\n  fft-sovd updates show fw.bin-1797639606450\n  fft-sovd updates prune\n  fft-sovd updates list --on apps/ota_manager --json"
+    )]
+    Updates(UpdatesCmd),
     /// Show or change the settings shared with the desktop app.
     #[command(subcommand)]
     #[command(
@@ -300,6 +312,35 @@ pub struct FlashArgs {
     /// Do not read the target's sw.version before and after flashing.
     #[arg(long)]
     pub no_version_check: bool,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum UpdatesCmd {
+    /// Every registered update with its name, size and status.
+    List {
+        /// Entity holding the updates collection, e.g. `apps/ota_manager`.
+        #[arg(long)]
+        on: Option<EntityArg>,
+    },
+    /// One update: its manifest details and current status.
+    Show {
+        id: String,
+        #[arg(long)]
+        on: Option<EntityArg>,
+    },
+    /// Delete updates by id.
+    #[command(visible_alias = "rm")]
+    Delete {
+        #[arg(required = true)]
+        ids: Vec<String>,
+        #[arg(long)]
+        on: Option<EntityArg>,
+    },
+    /// Delete every completed or failed update.
+    Prune {
+        #[arg(long)]
+        on: Option<EntityArg>,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -572,6 +613,12 @@ impl Command {
             }
             Self::Flash(f) => ("flash", format!("{} -> {}", f.package.display(), f.target)),
             Self::Config(_) => ("config", String::new()),
+            Self::Updates(u) => match u {
+                UpdatesCmd::List { .. } => ("updates list", String::new()),
+                UpdatesCmd::Show { id, .. } => ("updates show", id.clone()),
+                UpdatesCmd::Delete { ids, .. } => ("updates delete", ids.join(" ")),
+                UpdatesCmd::Prune { .. } => ("updates prune", String::new()),
+            },
         }
     }
 }
@@ -659,6 +706,7 @@ async fn run_command(
             flash::run(&client, args, settings, json, cli.verbose, log, out).await?;
         }
         Command::Config(cmd) => config::run(cmd, json, out)?,
+        Command::Updates(cmd) => updates::run(&client, cmd, settings, json, out).await?,
     }
     Ok(())
 }

@@ -55,6 +55,12 @@ export interface FaultDetail {
   environment_data?: unknown;
 }
 
+export interface UpdateSummary {
+  id: string;
+  detail: { update_name: string; size: number; updated_components?: string[] | null } | null;
+  status: { phase: "prepare" | "execute"; status: string; progress?: number | null; step?: string | null } | null;
+}
+
 export function errorText(e: unknown): string {
   if (typeof e === "object" && e !== null && "kind" in e) {
     const err = e as CommandError;
@@ -89,6 +95,12 @@ export const api = {
   /** Stops following the running flash (Ctrl-C in the CLI). The server may still finish it. */
   flashCancel: () => invoke<void>("flash_cancel"),
   /** `fft-sovd sw-version COMPONENT`: `sw.version`, or null if it has none. */
+  /** `fft-sovd updates list [--on ENTITY]` */
+  listUpdates: (on: EntityRef | null) => invoke<UpdateSummary[]>("list_updates", { on }),
+  /** `fft-sovd updates delete ID` */
+  deleteUpdate: (on: EntityRef | null, id: string) => invoke<void>("delete_update", { on, id }),
+  /** `fft-sovd updates prune`: deletes completed and failed updates, returns their ids. */
+  pruneUpdates: (on: EntityRef | null) => invoke<string[]>("prune_updates", { on }),
   /** Where the activity log goes (`--log-file` in the CLI), or null if off. */
   logFilePath: () => invoke<string | null>("log_file_path"),
   /** Shows the activity log in Finder / the file manager. */
@@ -111,4 +123,11 @@ export function valueText(data: unknown): string {
   if (typeof data === "string") return data;
   if (typeof data === "number" || typeof data === "boolean") return String(data);
   return JSON.stringify(data);
+}
+
+/** 300000 -> "293 KB" */
+export function formatSize(n: number): string {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
+  return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }
