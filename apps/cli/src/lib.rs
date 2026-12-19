@@ -5,6 +5,10 @@
 //! default and JSON with `--json`, for scripts and CI.
 
 use std::io::Write;
+use std::path::PathBuf;
+use std::time::Instant;
+
+use fft_core::activity::ActivityLog;
 use std::str::FromStr;
 use std::time::Duration;
 
@@ -44,8 +48,13 @@ command and can also be set through the environment.";
 
 const AFTER_HELP: &str = "\
 Environment:
-  FFT_SOVD_URL     server root, same as --url
-  FFT_SOVD_TOKEN   bearer token, same as --token
+  FFT_SOVD_URL       server root, same as --url
+  FFT_SOVD_TOKEN     bearer token, same as --token
+  FFT_SOVD_LOG_FILE  log file, same as --log-file
+
+Log file: --log-file without a path appends to the desktop app's activity log
+(macOS ~/Library/Logs/dev.fft.sovd-client/fft-sovd-client.log, Linux
+~/.local/share/dev.fft.sovd-client/logs/fft-sovd-client.log).
 
 Exit status: 0 on success, 1 on any error (the message goes to stderr as \"error: ...\").
 With --json, stdout carries only JSON, so the output can be piped into jq.
@@ -74,6 +83,19 @@ pub struct Cli {
     /// Print more: for flash, every request, hash, status change and timing.
     #[arg(long, short = 'v', global = true)]
     pub verbose: bool,
+
+    /// Append what this run does (command, timing, result, every flash step
+    /// and a per-stage profile) to a log file. Without PATH: the desktop
+    /// app's log file, so both tools profile into one place.
+    #[arg(
+        long,
+        global = true,
+        env = "FFT_SOVD_LOG_FILE",
+        value_name = "PATH",
+        num_args = 0..=1,
+        default_missing_value = ""
+    )]
+    pub log_file: Option<PathBuf>,
 
     #[command(subcommand)]
     pub command: Command,
@@ -389,6 +411,69 @@ pub async fn connect(conn: &Connection) -> Result<SovdClient, sovd_client::Error
 /// # Errors
 /// Server, transport or output errors.
 pub async fn run(cli: &Cli, out: &mut impl Write) -> Result<(), CliError> {
+    let log = cli.activity_log();
+    let (action, target) = cli.command.describe();
+    log.log("usage", &format!("{action} {target} on {}", cli.conn.url));
+    let started = Instant::now();
+    let result = run_command(cli, &log, out).await;
+    let error = result.as_ref().err().map(ToString::to_string);
+    log.usage(
+        action,
+        &target,
+        started.elapsed(),
+        error.as_deref().map_or(Ok(()), Err),
+    );
+    result
+}
+
+impl Cli {
+    /// The log `--log-file` asks for, or a disabled one. A log that cannot
+    /// be opened is reported on stderr and does not stop the command.
+    #[must_use]
+    pub fn activity_log(&self) -> ActivityLog {
+        let Some(path) = &self.log_file else {
+            return ActivityLog::disabled();
+        };
+        let path = if path.as_os_str().is_empty() {
+            match fft_core::paths::default_log_file() {
+                Some(p) => p,
+                None => return ActivityLog::disabled(),
+            }
+        } else {
+            path.clone()
+        };
+        ActivityLog::open(&path, "cli").unwrap_or_else(|e| {
+            eprintln!("warning: cannot write log file {}: {e}", path.display());
+            ActivityLog::disabled()
+        })
+    }
+}
+
+impl Command {
+    /// Command name and its main argument, for the log.
+    #[must_use]
+    pub fn describe(&self) -> (&'static str, String) {
+        let path = |e: &EntityRef| e.segments().join("/");
+        match self {
+            Self::Info => ("info", String::new()),
+            Self::List { kind, .. } => ("list", format!("{kind:?}").to_lowercase()),
+            Self::Entity { entity } => ("entity", path(&entity.0)),
+            Self::Children { entity, .. } => ("children", path(&entity.0)),
+            Self::SwVersion { entity } => ("sw-version", path(&entity.0)),
+            Self::Data(DataCmd::List { entity, .. }) => ("data list", path(&entity.0)),
+            Self::Data(DataCmd::Read { entity, id, .. }) => {
+                ("data read", format!("{} {id}", path(&entity.0)))
+            }
+            Self::Faults(FaultsCmd::List { entity, .. }) => ("faults list", path(&entity.0)),
+            Self::Faults(FaultsCmd::Get { entity, code }) => {
+                ("faults get", format!("{} {code}", path(&entity.0)))
+            }
+            Self::Flash(f) => ("flash", format!("{} -> {}", f.package.display(), f.target)),
+        }
+    }
+}
+
+async fn run_command(cli: &Cli, log: &ActivityLog, out: &mut impl Write) -> Result<(), CliError> {
     let client = connect(&cli.conn).await?;
     let json = cli.json;
     match &cli.command {
@@ -462,7 +547,7 @@ pub async fn run(cli: &Cli, out: &mut impl Write) -> Result<(), CliError> {
         }
         Command::Data(cmd) => run_data(&client, cmd, json, out).await?,
         Command::Faults(cmd) => run_faults(&client, cmd, json, out).await?,
-        Command::Flash(args) => flash::run(&client, args, json, cli.verbose, out).await?,
+        Command::Flash(args) => flash::run(&client, args, json, cli.verbose, log, out).await?,
     }
     Ok(())
 }

@@ -316,6 +316,7 @@ async fn run_inner(
 
     // 2. Upload to bulk data, with byte progress.
     let sink = Arc::clone(&rep.sink);
+    let started = rep.started;
     let progress: crate::updates::UploadProgress = Arc::new(move |sent, total| {
         // Precision loss is fine: this only drives a progress bar.
         #[allow(clippy::cast_precision_loss)]
@@ -333,7 +334,7 @@ async fn run_inner(
             bytes_total: Some(total),
             entities: Vec::new(),
             update_id: None,
-            elapsed_ms: 0,
+            elapsed_ms: millis(started),
             detail: None,
         });
     });

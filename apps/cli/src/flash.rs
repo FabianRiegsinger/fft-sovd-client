@@ -41,6 +41,7 @@ pub async fn run(
     args: &FlashArgs,
     json: bool,
     verbose: bool,
+    log: &fft_core::activity::ActivityLog,
     out: &mut impl Write,
 ) -> Result<(), CliError> {
     let plan = args.plan();
@@ -53,6 +54,14 @@ pub async fn run(
         None
     };
     if check_version {
+        log.log(
+            "flash",
+            &format!(
+                "{} software before: {}",
+                args.target,
+                before.as_deref().unwrap_or("unknown")
+            ),
+        );
         writeln!(
             out,
             "{} software before: {}",
@@ -81,6 +90,7 @@ pub async fn run(
             ..Printer::default()
         };
         while let Some(event) = rx.recv().await {
+            log.flash_event(&event);
             printer.print(out, json, &event)?;
         }
         Ok::<(), CliError>(())
@@ -95,6 +105,10 @@ pub async fn run(
     if check_version {
         let after = software_version(client, &target).await.ok().flatten();
         let after_text = after.as_deref().unwrap_or("unknown");
+        log.log(
+            "flash",
+            &format!("{} software after: {after_text}", args.target),
+        );
         if after == before {
             writeln!(
                 out,

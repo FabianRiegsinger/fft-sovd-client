@@ -60,6 +60,8 @@
   const shownLog = $derived(showDetails ? log : log.filter((l) => !l.detail));
   let logEl = $state<HTMLUListElement | null>(null);
   let copied = $state(false);
+  let logFile = $state<string | null>(null);
+  api.logFilePath().then((p) => (logFile = p)).catch(() => {});
 
   function addLog(e: FlashEvent, text: string, detail: boolean) {
     log.push({
@@ -353,6 +355,12 @@
             </li>
           {/each}
         </ul>
+        {#if logFile}
+          <div class="log-file">
+            <span title={logFile}>Profiled to <span class="mono">{logFile.split(/[\\/]/).pop()}</span></span>
+            <button class="mini" onclick={() => api.revealLogFile()}>Show in folder</button>
+          </div>
+        {/if}
       </div>
 
       {#if !running}
@@ -512,6 +520,7 @@
   .log-tools { margin-left: auto; display: flex; align-items: center; gap: 10px; }
   .toggle { display: flex; align-items: center; gap: 5px; font-size: 12px; cursor: pointer; }
   .toggle input { width: auto; height: auto; margin: 0; accent-color: var(--c-accent); }
+  .log-file { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11.5px; color: var(--c-muted); margin-top: 6px; }
   .mini { height: 24px; padding: 0 10px; font-size: 11.5px; }
   .log li.detail .text { font-family: var(--mono); font-size: 11px; color: var(--c-muted); word-break: break-all; }
   .log li.detail .tick { width: 5px; height: 5px; margin: 7px 2px 0; opacity: 0.35; }

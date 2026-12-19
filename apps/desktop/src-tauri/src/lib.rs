@@ -19,12 +19,15 @@ mod state;
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
         .manage(state::AppState::default())
         .manage(commands::flash::FlashState::default())
         .invoke_handler(tauri::generate_handler![
             commands::connection::connect,
             commands::connection::disconnect,
             commands::connection::connection_status,
+            commands::connection::log_file_path,
+            commands::connection::reveal_log_file,
             commands::entities::list_components,
             commands::entities::list_entities,
             commands::entities::entity_details,

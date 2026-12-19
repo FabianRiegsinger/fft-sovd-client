@@ -55,10 +55,26 @@ pub async fn connect(
 #[tauri::command]
 pub async fn disconnect(state: State<'_, AppState>) -> CommandResult<()> {
     state.set_client(None).await;
+    state.log().log("usage", "disconnect");
     Ok(())
 }
 
 #[tauri::command]
 pub async fn connection_status(state: State<'_, AppState>) -> CommandResult<bool> {
     Ok(state.is_connected().await)
+}
+
+/// Where the activity log is written, or `None` if logging is off.
+#[tauri::command]
+pub async fn log_file_path(state: State<'_, AppState>) -> CommandResult<Option<String>> {
+    let log = state.log();
+    Ok(log.is_enabled().then(|| log.path().display().to_string()))
+}
+
+/// Shows the activity log file in Finder / the file manager.
+#[tauri::command]
+pub async fn reveal_log_file(state: State<'_, AppState>) -> CommandResult<()> {
+    let log = state.log();
+    tauri_plugin_opener::reveal_item_in_dir(log.path())
+        .map_err(|e| crate::error::CommandError::Sovd(e.to_string()))
 }

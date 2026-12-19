@@ -1,0 +1,20 @@
+[package]
+name = "fft-core"
+version = "0.1.0"
+description = "Shared by the fft-sovd-client app and the fft-sovd CLI: paths, activity log, settings"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+sovd-client = { path = "../sovd-client" }
+dirs = "7"
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

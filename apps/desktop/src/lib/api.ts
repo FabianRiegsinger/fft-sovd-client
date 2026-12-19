@@ -89,6 +89,10 @@ export const api = {
   /** Stops following the running flash (Ctrl-C in the CLI). The server may still finish it. */
   flashCancel: () => invoke<void>("flash_cancel"),
   /** `fft-sovd sw-version COMPONENT`: `sw.version`, or null if it has none. */
+  /** Where the activity log goes (`--log-file` in the CLI), or null if off. */
+  logFilePath: () => invoke<string | null>("log_file_path"),
+  /** Shows the activity log in Finder / the file manager. */
+  revealLogFile: () => invoke<void>("reveal_log_file"),
   softwareVersion: (component: string) =>
     invoke<string | null>("component_software_version", { component }),
 };
