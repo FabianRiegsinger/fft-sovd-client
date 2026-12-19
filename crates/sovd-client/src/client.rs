@@ -351,6 +351,32 @@ impl SovdClient {
             .await
     }
 
+    /// `DELETE /{entity}/faults`: clears every fault of the entity, or only
+    /// those in `scope`.
+    ///
+    /// # Errors
+    /// Request or status errors, e.g. 501 when the server cannot clear faults.
+    pub async fn clear_faults(&self, entity: &EntityRef, scope: Option<&str>) -> Result<()> {
+        let mut req = self.request(
+            reqwest::Method::DELETE,
+            self.url(&with(entity, &["faults"]))?,
+        );
+        if let Some(scope) = scope {
+            req = req.query(&[("scope", scope)]);
+        }
+        self.send_empty(req).await
+    }
+
+    /// `DELETE /{entity}/faults/{code}`: clears one fault.
+    ///
+    /// # Errors
+    /// Request or status errors; a 404 for an unknown fault code.
+    pub async fn clear_fault(&self, entity: &EntityRef, code: &str) -> Result<()> {
+        let url = self.url(&with(entity, &["faults", code]))?;
+        self.send_empty(self.request(reqwest::Method::DELETE, url))
+            .await
+    }
+
     // ---------------------------------------------------------- escape hatch
 
     /// `GET` any path below the base URI and decode it as `T`. Path segments

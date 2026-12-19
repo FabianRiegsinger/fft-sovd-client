@@ -471,6 +471,26 @@ pub enum FaultsCmd {
         /// Fault code, as listed by `faults list`.
         code: String,
     },
+    /// Clear (delete) faults: the given codes, or all of them with --all.
+    #[command(
+        long_about = "Clear faults on the ECU (SOVD DELETE faults): the given fault codes, \
+or every fault with --all (optionally only those in --scope). Faults that are still \
+present come back the next time the ECU detects them. The desktop app's Faults section has \
+the same Clear buttons. Prints what was cleared; with --json {cleared: [...]}.",
+        after_help = "Examples:\n  fft-sovd faults clear components/bcm B1001\n  fft-sovd faults clear components/bcm --all\n  fft-sovd faults clear components/bcm --all --scope body"
+    )]
+    Clear {
+        entity: EntityArg,
+        /// Fault codes to clear.
+        #[arg(required_unless_present = "all", conflicts_with = "all")]
+        codes: Vec<String>,
+        /// Clear every fault of the entity.
+        #[arg(long)]
+        all: bool,
+        /// With --all: only faults in this scope.
+        #[arg(long, requires = "all")]
+        scope: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -666,6 +686,12 @@ impl Command {
             Self::Faults(FaultsCmd::Get { entity, code }) => {
                 ("faults get", format!("{} {code}", path(&entity.0)))
             }
+            Self::Faults(FaultsCmd::Clear { entity, codes, .. }) => (
+                "faults clear",
+                format!("{} {}", path(&entity.0), codes.join(" "))
+                    .trim_end()
+                    .to_owned(),
+            ),
             Self::Flash(f) => ("flash", format!("{} -> {}", f.package.display(), f.target)),
             Self::Config(_) => ("config", String::new()),
             Self::Snapshot { entity, .. } => ("snapshot", path(&entity.0)),
@@ -947,6 +973,30 @@ async fn run_faults(
             if let Some(env) = &f.environment_data {
                 writeln!(out, "environment data:")?;
                 emit_json(out, env)?;
+            }
+        }
+        FaultsCmd::Clear {
+            entity,
+            codes,
+            all,
+            scope,
+        } => {
+            let only: &[String] = if *all { &[] } else { codes };
+            let cleared =
+                fft_core::faults::clear(client, &entity.0, only, scope.as_deref()).await?;
+            if json {
+                return emit_json(out, &serde_json::json!({ "cleared": cleared }));
+            }
+            let where_ = entity.0.segments().join("/");
+            match cleared.len() {
+                0 => writeln!(out, "No faults to clear on {where_}.")?,
+                n => writeln!(
+                    out,
+                    "Cleared {n} fault{} on {}: {}",
+                    if n == 1 { "" } else { "s" },
+                    where_,
+                    cleared.join(", ")
+                )?,
             }
         }
     }

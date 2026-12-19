@@ -180,6 +180,42 @@ async fn overview_shows_version_and_fault_count_per_component() {
 }
 
 #[tokio::test]
+async fn faults_clear_one_or_all() {
+    let s = server().await;
+    Mock::given(method("DELETE"))
+        .and(path("/sovd/v1/components/bcm/faults/B1001"))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&s)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/sovd/v1/components/bcm/faults"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "items": [
+            { "code": "B1001", "fault_name": "One" },
+            { "code": "B1A20", "fault_name": "Two" },
+        ]})))
+        .mount(&s)
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path("/sovd/v1/components/bcm/faults"))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&s)
+        .await;
+    assert_eq!(
+        fft_sovd(&s, &["faults", "clear", "components/bcm", "B1001"]).await,
+        "Cleared 1 fault on components/bcm: B1001\n"
+    );
+    let out = fft_sovd(
+        &s,
+        &["faults", "clear", "components/bcm", "--all", "--json"],
+    )
+    .await;
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v["cleared"], json!(["B1001", "B1A20"]));
+}
+
+#[tokio::test]
 async fn server_errors_surface_as_errors() {
     let s = server().await;
     Mock::given(method("GET"))

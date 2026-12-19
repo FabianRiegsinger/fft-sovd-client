@@ -3,6 +3,7 @@
 //! flashing and usage ([`activity`]) and the settings ([`settings`]).
 
 pub mod activity;
+pub mod faults;
 pub mod paths;
 pub mod settings;
 pub mod snapshot;

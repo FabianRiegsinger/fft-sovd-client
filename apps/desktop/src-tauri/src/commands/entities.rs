@@ -107,6 +107,31 @@ pub async fn read_values(
     }
 }
 
+/// `fft-sovd faults clear ENTITY CODE...`, or `--all` when `codes` is
+/// empty. Returns the cleared codes.
+#[tauri::command]
+pub async fn clear_faults(
+    state: State<'_, AppState>,
+    entity: EntityRef,
+    codes: Vec<String>,
+) -> CommandResult<Vec<String>> {
+    let target = format!(
+        "{} {}",
+        path(&entity),
+        if codes.is_empty() {
+            "--all".to_owned()
+        } else {
+            codes.join(" ")
+        }
+    );
+    state
+        .track("faults clear", &target, async {
+            let client = state.client().await?;
+            Ok(fft_core::faults::clear(&client, &entity, &codes, None).await?)
+        })
+        .await
+}
+
 /// `fft-sovd faults list ENTITY`
 #[tauri::command]
 pub async fn list_faults(
