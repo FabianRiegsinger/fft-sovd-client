@@ -25,6 +25,7 @@ pub const ROTATE_BYTES: u64 = 5 * 1024 * 1024;
 pub struct ActivityLog {
     path: PathBuf,
     source: &'static str,
+    details: bool,
     inner: Mutex<Inner>,
 }
 
@@ -55,6 +56,7 @@ impl ActivityLog {
         Ok(Self {
             path,
             source,
+            details: true,
             inner: Mutex::new(Inner {
                 file: Some(file),
                 flash: FlashProfile::default(),
@@ -68,11 +70,19 @@ impl ActivityLog {
         Self {
             path: PathBuf::new(),
             source: "",
+            details: false,
             inner: Mutex::new(Inner {
                 file: None,
                 flash: FlashProfile::default(),
             }),
         }
+    }
+
+    /// Whether verbose flash detail lines are written (default: yes).
+    #[must_use]
+    pub fn with_details(mut self, details: bool) -> Self {
+        self.details = details;
+        self
     }
 
     #[must_use]
@@ -115,6 +125,9 @@ impl ActivityLog {
         if let Ok(mut inner) = self.inner.lock() {
             let lines = inner.flash.observe(e);
             for (category, line) in lines {
+                if category == "detail" && !self.details {
+                    continue;
+                }
                 inner.write(self.source, category, &line);
             }
         }

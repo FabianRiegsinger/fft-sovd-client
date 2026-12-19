@@ -134,3 +134,45 @@ async fn sw_version_reads_the_component_version() {
     // No sw.version resource: "unknown", not an error.
     assert_eq!(fft_sovd(&s, &["sw-version", "tcu"]).await, "unknown\n");
 }
+
+#[tokio::test]
+async fn config_set_get_show_use_the_settings_file() {
+    let dir = std::env::temp_dir().join(format!("fft-sovd-config-{}", std::process::id()));
+    let file = dir.join("settings.json");
+    // The only test that touches FFT_SOVD_CONFIG.
+    std::env::set_var("FFT_SOVD_CONFIG", &file);
+    let run_cfg = |args: &[&str]| {
+        let mut argv = vec!["fft-sovd", "config"];
+        argv.extend_from_slice(args);
+        let cli = Cli::try_parse_from(argv).unwrap();
+        async move {
+            let mut out = Vec::new();
+            run(&cli, &mut out)
+                .await
+                .map(|()| String::from_utf8(out).unwrap())
+        }
+    };
+    assert_eq!(
+        run_cfg(&["path"]).await.unwrap().trim(),
+        file.display().to_string()
+    );
+    assert_eq!(
+        run_cfg(&["set", "connection.timeoutSecs", "9"])
+            .await
+            .unwrap(),
+        "connection.timeoutSecs = 9\n"
+    );
+    assert_eq!(
+        run_cfg(&["get", "connection.timeoutSecs"]).await.unwrap(),
+        "9\n"
+    );
+    assert!(run_cfg(&["show"]).await.unwrap().contains("flash.uploadTo"));
+    assert!(run_cfg(&["set", "nope", "1"]).await.is_err());
+    run_cfg(&["reset"]).await.unwrap();
+    assert_eq!(
+        run_cfg(&["get", "connection.timeoutSecs"]).await.unwrap(),
+        "30\n"
+    );
+    std::env::remove_var("FFT_SOVD_CONFIG");
+    let _ = std::fs::remove_dir_all(dir);
+}

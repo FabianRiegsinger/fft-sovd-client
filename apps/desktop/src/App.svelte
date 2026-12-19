@@ -6,9 +6,39 @@
   import ComponentList from "./views/ComponentList.svelte";
   import ComponentDetail from "./views/ComponentDetail.svelte";
   import Flash from "./views/Flash.svelte";
+  import SettingsSheet from "./views/Settings.svelte";
+  import { listen } from "@tauri-apps/api/event";
+  import { onMount } from "svelte";
+  import { loadSettings, prefs } from "./lib/settings.svelte";
 
-  const URL_KEY = "fft.lastUrl";
-  let url = $state(localStorage.getItem(URL_KEY) ?? "http://127.0.0.1:7690/sovd");
+  let url = $state("http://127.0.0.1:7690/sovd");
+
+  onMount(() => {
+    loadSettings()
+      .then((s) => {
+        url = s.connection.url || url;
+        if (s.connection.autoConnect && url.trim()) connect();
+      })
+      .catch(() => {});
+    // macOS: the app menu's "Settings…" (Cmd+,) sends this event.
+    const off = listen("app://open-settings", () => openSettings());
+    return () => {
+      off.then((f) => f());
+    };
+  });
+
+  function openSettings() {
+    if (!prefs.value) loadSettings().catch(() => {});
+    prefs.open = true;
+  }
+
+  // Ctrl+, on Linux and Windows; Cmd+, also works here if the menu misses it.
+  function onKey(e: KeyboardEvent) {
+    if ((e.metaKey || e.ctrlKey) && e.key === ",") {
+      e.preventDefault();
+      openSettings();
+    }
+  }
   let busy = $state(false);
   let error = $state<string | null>(null);
 
@@ -41,7 +71,8 @@
     error = null;
     try {
       connection.info = await api.connect(url.trim());
-      localStorage.setItem(URL_KEY, url.trim());
+      // The backend may have remembered this URL in the settings.
+      loadSettings().catch(() => {});
       loadComponents();
     } catch (err) {
       error = errorText(err);
@@ -57,6 +88,8 @@
     vehicle.selected = null;
   }
 </script>
+
+<svelte:window onkeydown={onKey} />
 
 <div class="shell" class:offline={!connected}>
   <header class="topbar glass">
@@ -100,6 +133,9 @@
     {:else}
       <div class="server"><span class="dot"></span><span class="muted">Not connected</span></div>
     {/if}
+    <button class="gear" onclick={openSettings} title="Settings ({navigator.platform.startsWith('Mac') ? '⌘' : 'Ctrl+'},)" aria-label="Settings">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" /></svg>
+    </button>
   </header>
 
   {#if connected}
@@ -121,6 +157,9 @@
         </div>
         {#if error}<p class="error">{error}</p>{/if}
         <p class="hint muted">
+          Defaults, timeout and token are in Settings ({navigator.platform.startsWith("Mac") ? "⌘," : "Ctrl+,"}).
+        </p>
+        <p class="hint muted">
           No server at hand? Run <span class="mono">server/start.sh</span> from the repository for a local
           test server with flashable demo ECUs.
         </p>
@@ -128,6 +167,8 @@
     </section>
   {/if}
 </div>
+
+{#if prefs.open}<SettingsSheet />{/if}
 
 <style>
   .shell {
@@ -167,6 +208,9 @@
   .stat-value.small { font-weight: 500; font-size: 12.5px; }
   .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--text-muted); opacity: 0.6; }
   .dot.on { background: var(--ok); opacity: 1; box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 25%, transparent); }
+
+  .gear { width: 36px; height: 36px; padding: 0; display: grid; place-items: center; flex: none; }
+  .gear svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 
   .col { min-height: 0; min-width: 0; overflow: auto; }
 

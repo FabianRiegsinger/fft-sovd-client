@@ -1,0 +1,202 @@
+<script lang="ts">
+  // Settings sheet: Cmd+, on macOS (app menu), Ctrl+, elsewhere, or the gear.
+  import { errorText } from "../lib/api";
+  import { parseEntity, prefs, resetSettings, saveSettings, type Settings } from "../lib/settings.svelte";
+
+  let draft = $state<Settings | null>(prefs.value ? structuredClone($state.snapshot(prefs.value)) : null);
+  let error = $state<string | null>(null);
+  let saving = $state(false);
+  let showToken = $state(false);
+  let first = $state<HTMLInputElement | null>(null);
+
+  $effect(() => first?.focus());
+
+  const uploadOk = $derived(!draft || parseEntity(draft.flash.uploadTo) !== null);
+  const updatesOk = $derived(!draft || !draft.flash.updatesOn.trim() || parseEntity(draft.flash.updatesOn) !== null);
+  const valid = $derived(uploadOk && updatesOk);
+
+  function close() {
+    prefs.open = false;
+  }
+
+  async function save(e?: SubmitEvent) {
+    e?.preventDefault();
+    if (!draft || !valid) return;
+    saving = true;
+    error = null;
+    try {
+      const s = $state.snapshot(draft) as Settings;
+      s.connection.token = s.connection.token?.trim() ? s.connection.token.trim() : null;
+      await saveSettings(s);
+      close();
+    } catch (err) {
+      error = errorText(err);
+    } finally {
+      saving = false;
+    }
+  }
+
+  async function reset() {
+    try {
+      draft = structuredClone(await resetSettings());
+    } catch (err) {
+      error = errorText(err);
+    }
+  }
+
+  function onKey(e: KeyboardEvent) {
+    if (e.key === "Escape") close();
+  }
+</script>
+
+<svelte:window onkeydown={onKey} />
+
+<div class="backdrop" role="presentation" onclick={(e) => e.target === e.currentTarget && close()}>
+  <div class="sheet glass" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+  <form onsubmit={save}>
+    <header>
+      <h2 id="settings-title">Settings</h2>
+      <button type="button" class="x" aria-label="Close" onclick={close}>✕</button>
+    </header>
+
+    {#if draft}
+      <div class="body">
+        <section>
+          <h3>Connection</h3>
+          <label class="field">
+            <span>Server URL</span>
+            <input bind:this={first} bind:value={draft.connection.url} spellcheck="false" placeholder="http://127.0.0.1:7690/sovd" />
+            <small>Server root; the SOVD version is discovered. Also the CLI's default <code>--url</code>.</small>
+          </label>
+          <label class="check"><input type="checkbox" bind:checked={draft.connection.autoConnect} /> Connect on launch</label>
+          <label class="check"><input type="checkbox" bind:checked={draft.connection.rememberLastUrl} /> Remember the last server I connected to</label>
+          <div class="row">
+            <label class="field small">
+              <span>Timeout (s)</span>
+              <input type="number" min="1" max="600" bind:value={draft.connection.timeoutSecs} />
+            </label>
+            <label class="field grow">
+              <span>Bearer token</span>
+              <div class="inline">
+                <input type={showToken ? "text" : "password"} bind:value={draft.connection.token} placeholder="none" autocomplete="off" />
+                <button type="button" class="mini" onclick={() => (showToken = !showToken)}>{showToken ? "Hide" : "Show"}</button>
+              </div>
+            </label>
+          </div>
+          <small class="note">The token is stored in plain text in the settings file. Changes apply to the next connect.</small>
+        </section>
+
+        <section>
+          <h3>Flashing</h3>
+          <div class="row">
+            <label class="field grow">
+              <span>Upload to</span>
+              <input class:bad={!uploadOk} bind:value={draft.flash.uploadTo} spellcheck="false" placeholder="apps/update-example" />
+            </label>
+            <label class="field small">
+              <span>Bulk-data category</span>
+              <input bind:value={draft.flash.category} spellcheck="false" />
+            </label>
+          </div>
+          <label class="field">
+            <span>Updates collection on</span>
+            <input class:bad={!updatesOk} bind:value={draft.flash.updatesOn} spellcheck="false" placeholder="vehicle level (empty), or e.g. apps/ota_manager" />
+          </label>
+          <div class="row">
+            <label class="field">
+              <span>Mode</span>
+              <select bind:value={draft.flash.mode}>
+                <option value="stepwise">Prepare, then flash</option>
+                <option value="automated">Automated</option>
+              </select>
+            </label>
+            <label class="field small">
+              <span>Status poll (ms)</span>
+              <input type="number" min="100" step="100" bind:value={draft.flash.pollMs} />
+            </label>
+            <label class="field small">
+              <span>Phase timeout (s)</span>
+              <input type="number" min="0" bind:value={draft.flash.phaseTimeoutSecs} title="0 = wait forever" />
+            </label>
+          </div>
+          <label class="check"><input type="checkbox" bind:checked={draft.flash.confirm} /> Ask before flashing</label>
+          <label class="check"><input type="checkbox" bind:checked={draft.flash.checkVersion} /> Read the software version before and after</label>
+        </section>
+
+        <section>
+          <h3>Activity log</h3>
+          <label class="check"><input type="checkbox" bind:checked={draft.logging.enabled} /> Write the activity log (usage, flashing, profiles)</label>
+          <label class="field">
+            <span>Log file</span>
+            <input bind:value={draft.logging.path} spellcheck="false" placeholder={prefs.defaultLogFile ?? "default location"} disabled={!draft.logging.enabled} />
+          </label>
+          <label class="check"><input type="checkbox" bind:checked={draft.logging.details} disabled={!draft.logging.enabled} /> Include verbose details (requests, hashes, status changes)</label>
+          <label class="check"><input type="checkbox" bind:checked={draft.logging.cli} /> Also log every <code>fft-sovd</code> CLI run</label>
+        </section>
+
+        <section>
+          <h3>Appearance</h3>
+          <div class="segmented" role="radiogroup" aria-label="Theme">
+            {#each [["system", "System"], ["light", "Light"], ["dark", "Dark"]] as [v, label]}
+              <button type="button" role="radio" aria-checked={draft.appearance.theme === v} class:on={draft.appearance.theme === v}
+                onclick={() => draft && (draft.appearance.theme = v as Settings["appearance"]["theme"])}>{label}</button>
+            {/each}
+          </div>
+          <label class="check"><input type="checkbox" bind:checked={draft.appearance.showDetails} /> Show verbose details in the flash activity</label>
+          <label class="check"><input type="checkbox" bind:checked={draft.appearance.autoReadValues} /> Read all data values when I select a component</label>
+        </section>
+      </div>
+    {:else}
+      <p class="muted body">Loading…</p>
+    {/if}
+
+    <footer>
+      <span class="path mono" title={prefs.path ?? ""}>{prefs.path ?? ""}</span>
+      {#if error}<span class="error">{error}</span>{/if}
+      <button type="button" onclick={reset}>Reset to defaults</button>
+      <button type="button" onclick={close}>Cancel</button>
+      <button class="primary" disabled={saving || !valid}>{saving ? "Saving…" : "Save"}</button>
+    </footer>
+  </form>
+  </div>
+</div>
+
+<style>
+  .backdrop {
+    position: fixed; inset: 0; z-index: 50; display: grid; place-items: center;
+    background: rgb(20 14 8 / 0.28); padding: 24px;
+  }
+  .sheet {
+    width: min(720px, 100%); max-height: 100%; display: flex; flex-direction: column;
+    border-radius: 22px; background: var(--glass-strong); overflow: hidden;
+  }
+  form { display: contents; }
+  header, footer { display: flex; align-items: center; gap: 10px; padding: 16px 20px; }
+  header { justify-content: space-between; border-bottom: 1px solid var(--border); }
+  footer { border-top: 1px solid var(--border); justify-content: flex-end; }
+  footer button { white-space: nowrap; }
+  .x { width: 30px; height: 30px; padding: 0; }
+  .body { overflow: auto; padding: 6px 20px 16px; display: flex; flex-direction: column; }
+  section { display: flex; flex-direction: column; gap: 10px; padding: 14px 0; border-bottom: 1px solid var(--border); }
+  section:last-child { border-bottom: 0; }
+  h3 { font-size: 12px; font-weight: 600; color: var(--accent); margin: 0; letter-spacing: 0; }
+  .field { display: flex; flex-direction: column; gap: 5px; font-size: 12.5px; }
+  .field > span { color: var(--text-muted); font-weight: 500; }
+  .field input, .field select { height: 36px; }
+  .field small, .note { color: var(--text-muted); font-size: 11.5px; }
+  .row { display: flex; gap: 12px; flex-wrap: wrap; }
+  .grow { flex: 1 1 220px; }
+  .small { flex: 0 1 150px; }
+  .inline { display: flex; gap: 8px; }
+  .inline input { flex: 1; }
+  .check { display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; }
+  .check input { width: auto; height: auto; margin: 0; accent-color: var(--accent); }
+  input.bad { border-color: var(--danger); }
+  .mini { height: 36px; padding: 0 12px; font-size: 12px; }
+  code { font-family: var(--mono); font-size: 11.5px; }
+  .path { margin-right: auto; font-size: 11px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .error { color: var(--danger); font-size: 12.5px; }
+  .segmented { display: flex; padding: 3px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--glass-border); max-width: 360px; }
+  .segmented button { flex: 1; border: 0; height: 30px; padding: 0 12px; background: transparent; box-shadow: none; color: var(--text-muted); border-radius: 999px; }
+  .segmented button.on { background: var(--glass-strong); color: var(--text); font-weight: 600; box-shadow: 0 2px 8px -2px rgb(60 40 20 / 0.2); }
+</style>

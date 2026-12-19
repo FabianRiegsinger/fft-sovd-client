@@ -6,6 +6,7 @@
     type DataMeta, type EntityDetails, type Fault, type FaultDetail,
   } from "../lib/api";
   import { vehicle } from "../lib/connection.svelte";
+  import { prefs } from "../lib/settings.svelte";
 
   const COLLECTIONS = [
     "data", "faults", "bulk_data", "updates", "operations", "configurations",
@@ -57,7 +58,7 @@
       details = d;
       data = list;
       faults = f;
-      await readValues(id);
+      if (prefs.value?.appearance.autoReadValues ?? true) await readValues(id);
     } catch (e) {
       if (vehicle.selected === id) error = errorText(e);
     } finally {
@@ -133,7 +134,12 @@
     <div class="card">
       <div class="section-head">
         <h2>Data</h2>
-        <span class="muted small">{readAt ? `read at ${readAt}` : ""}</span>
+        <span class="muted small">
+          {readAt ? `read at ${readAt}` : ""}
+          {#if data.length}
+            <button class="mini" onclick={() => vehicle.selected && readValues(vehicle.selected)}>{readAt ? "Read again" : "Read values"}</button>
+          {/if}
+        </span>
       </div>
       {#if data.length === 0}
         <p class="muted small">{loading ? "Loading…" : "No data resources."}</p>
@@ -146,7 +152,7 @@
                 <tr>
                   <td class="name"><span>{d.name}</span><span class="mono muted">{d.id}</span></td>
                   <td class="value mono" class:err={!!values[d.id]?.error} title={values[d.id]?.error ?? values[d.id]?.text}>
-                    {values[d.id]?.error ? "read failed" : (values[d.id]?.text ?? "…")}
+                    {values[d.id]?.error ? "read failed" : (values[d.id]?.text ?? (readAt || loading ? "…" : "–"))}
                   </td>
                 </tr>
               {/each}
@@ -213,6 +219,7 @@
   }
   .section-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }
   .small { font-size: 12.5px; margin: 0; }
+  .mini { height: 24px; padding: 0 10px; font-size: 11.5px; margin-left: 8px; }
   .ok { color: var(--ok); }
 
   table { width: 100%; border-collapse: collapse; font-size: 13px; }

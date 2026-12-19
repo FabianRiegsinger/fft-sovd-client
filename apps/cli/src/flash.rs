@@ -11,26 +11,50 @@ use sovd_client::{EntityRef, SovdClient};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-use crate::{CliError, FlashArgs};
+use fft_core::settings::{FlashModeSetting, Settings};
+
+use crate::{CliError, EntityArg, FlashArgs};
 
 impl FlashArgs {
-    fn plan(&self) -> FlashPlan {
-        FlashPlan {
+    /// The plan from the flags, with the settings filling what is not given.
+    ///
+    /// # Errors
+    /// An entity path in the settings does not parse.
+    pub fn plan(&self, settings: &Settings) -> Result<FlashPlan, CliError> {
+        let f = &settings.flash;
+        let entity = |text: &str, key: &str| {
+            text.parse::<EntityArg>()
+                .map(|e| e.0)
+                .map_err(|e| CliError::Usage(format!("setting flash.{key}: {e}")))
+        };
+        let upload_to = match &self.upload_to {
+            Some(e) => e.0.clone(),
+            None => entity(&f.upload_to, "uploadTo")?,
+        };
+        let updates_entity = match &self.updates_on {
+            Some(e) => Some(e.0.clone()),
+            None if f.updates_on.trim().is_empty() => None,
+            None => Some(entity(&f.updates_on, "updatesOn")?),
+        };
+        let automated = self.automated || (!self.stepwise && f.mode == FlashModeSetting::Automated);
+        Ok(FlashPlan {
             package: self.package.clone(),
-            upload_to: self.upload_to.0.clone(),
-            category: self.category.clone(),
+            upload_to,
+            category: self.category.clone().unwrap_or_else(|| f.category.clone()),
             update_id: self.id.clone(),
             update_name: self.name.clone(),
             target_entity: self.target.clone(),
-            updates_entity: self.updates_on.as_ref().map(|e| e.0.clone()),
-            mode: if self.automated {
+            updates_entity,
+            mode: if automated {
                 FlashMode::Automated
             } else {
                 FlashMode::Stepwise
             },
-            poll_interval_ms: self.poll_ms,
-            phase_timeout_secs: self.phase_timeout,
-        }
+            poll_interval_ms: self.poll_ms.unwrap_or(f.poll_ms),
+            phase_timeout_secs: self
+                .phase_timeout
+                .or((f.phase_timeout_secs > 0).then_some(f.phase_timeout_secs)),
+        })
     }
 }
 
@@ -39,14 +63,15 @@ impl FlashArgs {
 pub async fn run(
     client: &SovdClient,
     args: &FlashArgs,
+    settings: &Settings,
     json: bool,
     verbose: bool,
     log: &fft_core::activity::ActivityLog,
     out: &mut impl Write,
 ) -> Result<(), CliError> {
-    let plan = args.plan();
+    let plan = args.plan(settings)?;
     let target = EntityRef::component(&args.target);
-    let check_version = !args.no_version_check && !json;
+    let check_version = !args.no_version_check && settings.flash.check_version && !json;
     let before = if check_version {
         // A version we cannot read must not stop the flash.
         software_version(client, &target).await.ok().flatten()
