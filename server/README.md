@@ -16,7 +16,7 @@ server/start.sh
 
 The first run downloads the pinned Rust toolchain (1.100.0) and builds the
 server, which takes a few minutes. Then it listens on
-`http://127.0.0.1:7690/sovd`. Enter that URL in the app's Connect screen.
+`http://127.0.0.1:7690/sovd`. Enter that URL in the app when it asks for a server (it is also the default).
 Stop it with Ctrl+C.
 
 Options (also settable as environment variables):

@@ -1,6 +1,7 @@
 // Typed wrappers around Tauri commands. Every backend call goes through here.
+// Each call has a CLI twin, named in its comment.
 import { invoke } from "@tauri-apps/api/core";
-import type { FlashPlan } from "./flash";
+import type { EntityKind, EntityRef, FlashPlan } from "./flash";
 
 export type CommandError =
   | { kind: "not_connected"; message?: undefined }
@@ -9,11 +10,49 @@ export type CommandError =
 export interface ConnectionInfo {
   base_url: string;
   version_info: unknown;
+  capabilities: Record<string, unknown> | null;
 }
 
 export interface Component {
   id: string;
   name: string;
+  tags?: string[];
+}
+
+export interface EntityDetails {
+  id: string;
+  name: string;
+  variant?: Record<string, unknown>;
+  [collection: string]: unknown;
+}
+
+export interface DataMeta {
+  id: string;
+  name: string;
+  category: string;
+  groups?: string[];
+  tags?: string[];
+}
+
+export interface DataValue {
+  id: string;
+  data: unknown;
+  errors?: { path: string; error?: { message: string } }[];
+}
+
+export interface Fault {
+  code: string;
+  display_code?: string;
+  fault_name: string;
+  severity?: number;
+  scope?: string;
+  status?: Record<string, unknown>;
+  symptom?: string;
+}
+
+export interface FaultDetail {
+  item: Fault;
+  environment_data?: unknown;
 }
 
 export function errorText(e: unknown): string {
@@ -24,16 +63,45 @@ export function errorText(e: unknown): string {
   return String(e);
 }
 
+export const component = (id: string): EntityRef => ({ kind: "component", id });
+
 export const api = {
+  /** `fft-sovd info`. `url` is the server root or the versioned base URI. */
   connect: (baseUrl: string) => invoke<ConnectionInfo>("connect", { baseUrl }),
   disconnect: () => invoke<void>("disconnect"),
   connectionStatus: () => invoke<boolean>("connection_status"),
+  /** `fft-sovd list components` */
   listComponents: () => invoke<Component[]>("list_components"),
-  /** Starts flashing in the background; progress arrives as events (see flash.ts). */
+  /** `fft-sovd list components|apps|areas` */
+  listEntities: (kind: EntityKind) => invoke<Component[]>("list_entities", { kind }),
+  /** `fft-sovd entity ENTITY` */
+  entityDetails: (entity: EntityRef) => invoke<EntityDetails>("entity_details", { entity }),
+  /** `fft-sovd data list ENTITY` */
+  listData: (entity: EntityRef) => invoke<DataMeta[]>("list_data", { entity }),
+  /** `fft-sovd data read ENTITY ID` */
+  readData: (entity: EntityRef, id: string) => invoke<DataValue>("read_data", { entity, id }),
+  /** `fft-sovd faults list ENTITY` */
+  listFaults: (entity: EntityRef) => invoke<Fault[]>("list_faults", { entity }),
+  /** `fft-sovd faults get ENTITY CODE` */
+  getFault: (entity: EntityRef, code: string) => invoke<FaultDetail>("get_fault", { entity, code }),
+  /** `fft-sovd flash`. Starts in the background; progress arrives as events (see flash.ts). */
   flashStart: (plan: FlashPlan) => invoke<void>("flash_start", { plan }),
-  /** Stops following the running flash. The server may still finish it. */
+  /** Stops following the running flash (Ctrl-C in the CLI). The server may still finish it. */
   flashCancel: () => invoke<void>("flash_cancel"),
-  /** The component's installed software version (`sw.version`), or null if it has none. */
+  /** `fft-sovd sw-version COMPONENT`: `sw.version`, or null if it has none. */
   softwareVersion: (component: string) =>
     invoke<string | null>("component_software_version", { component }),
 };
+
+/** Value of a data resource as one short line: `{"value": x}` reads as x. */
+export function valueText(data: unknown): string {
+  if (data === null || data === undefined) return "";
+  if (typeof data === "object" && !Array.isArray(data)) {
+    const o = data as Record<string, unknown>;
+    const keys = Object.keys(o);
+    if (keys.length === 1) return valueText(o[keys[0]]);
+  }
+  if (typeof data === "string") return data;
+  if (typeof data === "number" || typeof data === "boolean") return String(data);
+  return JSON.stringify(data);
+}
