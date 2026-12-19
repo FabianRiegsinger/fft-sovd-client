@@ -24,6 +24,7 @@ mod entity;
 mod error;
 pub mod flash;
 pub mod models;
+pub mod operations;
 mod query;
 pub mod updates;
 

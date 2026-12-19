@@ -216,6 +216,76 @@ async fn faults_clear_one_or_all() {
 }
 
 #[tokio::test]
+async fn operations_run_sync_and_async() {
+    let s = server().await;
+    Mock::given(method("POST"))
+        .and(path(
+            "/sovd/v1/components/bcm/operations/ecuReset/executions",
+        ))
+        .and(wiremock::matchers::body_json(
+            json!({ "parameters": { "resetType": "hard" } }),
+        ))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "parameters": { "resetType": "hard" } })),
+        )
+        .mount(&s)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(
+            "/sovd/v1/components/bcm/operations/selfTest/executions",
+        ))
+        .respond_with(
+            ResponseTemplate::new(202).set_body_json(json!({ "id": "e1", "status": "running" })),
+        )
+        .mount(&s)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(
+            "/sovd/v1/components/bcm/operations/selfTest/executions/e1",
+        ))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(
+                json!({ "status": "completed", "parameters": { "result": "passed" } }),
+            ),
+        )
+        .mount(&s)
+        .await;
+    let out = fft_sovd(
+        &s,
+        &[
+            "operations",
+            "run",
+            "components/bcm",
+            "ecuReset",
+            "--param",
+            "resetType=hard",
+            "--json",
+        ],
+    )
+    .await;
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v["status"], "completed");
+    assert_eq!(v["parameters"]["resetType"], "hard");
+    let out = fft_sovd(
+        &s,
+        &[
+            "operations",
+            "run",
+            "components/bcm",
+            "selfTest",
+            "--poll-ms",
+            "50",
+            "--json",
+        ],
+    )
+    .await;
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v["execution"], "e1");
+    assert_eq!(v["parameters"]["result"], "passed");
+}
+
+#[tokio::test]
 async fn server_errors_surface_as_errors() {
     let s = server().await;
     Mock::given(method("GET"))

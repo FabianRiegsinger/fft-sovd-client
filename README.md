@@ -89,6 +89,9 @@ Entities are written as `kind/id[/sub...]`, with kind `components`, `apps`,
 | `fft-sovd faults list ENTITY [--severity N] [--scope S] [--status key=value]` | Faults (DTCs) |
 | `fft-sovd faults get ENTITY CODE` | One fault with its environment data |
 | `fft-sovd faults clear ENTITY CODE...` / `--all [--scope S]` | Clear (delete) faults on the ECU; the app's Faults section has the same Clear buttons |
+| `fft-sovd operations list ENTITY` | Operations (routines) the entity offers: id, name, sync/async |
+| `fft-sovd operations run ENTITY ID [--param k=v]... [--params JSON] [--no-wait]` | Run one and wait for its result (Ctrl-C stops it); exit code 1 when it fails |
+| `fft-sovd operations status|stop ENTITY ID EXEC` | Follow or stop an asynchronous run |
 | `fft-sovd flash PACKAGE -t TARGET [--upload-to ENTITY] [...]` | Upload, register, prepare and execute an update |
 | `fft-sovd snapshot COMPONENT [-o FILE\|DIR]` | Everything about one entity (offers, software version, all data values, faults) as one JSON document; the app's Export button writes the same |
 | `fft-sovd updates list\|show ID\|delete ID...\|prune [--on ENTITY]` | Updates registered on the server; `prune` deletes completed and failed ones |
@@ -231,6 +234,7 @@ About the tool:
   - `fft-sovd data list <entity> [--category identData|currentData|storedData|sysInfo] --json`
   - `fft-sovd overview --json` -> [{id, name, swVersion, faults}] (null = not reported / no faults resource)
   - `fft-sovd faults clear <entity> <code>...|--all --json` -> {cleared: [codes]}
+  - `fft-sovd operations run <entity> <id> --json` -> {status: completed|failed|running, execution?, parameters?, error?, elapsedMs}
   - `fft-sovd data read <entity> <data-id> --json` -> {id, data, errors?}
   - `fft-sovd data values <entity> --json` -> [{id, name, category, value?, error?}] (with `--watch`: one compact array per line)
   - `fft-sovd faults list <entity> [--status state=active] --json`
