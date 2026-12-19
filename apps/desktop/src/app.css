@@ -1,9 +1,9 @@
-/* Design tokens: frosted glass panels over a soft warm gradient.
+/* Design tokens: frosted glass panels over a soft gradient.
    Light by default, dark follows the OS setting. */
 :root {
   /* Backdrop */
   --bg: #eceae7;
-  --bg-glow-1: #f1cba6;
+  --bg-glow-1: #c9d2f6;
   --bg-glow-2: #e4dcef;
   --bg-glow-3: #dfe5ea;
 
@@ -21,10 +21,11 @@
 
   --text: #1d1a17;
   --text-muted: #7c756e;
-  --accent: #c2733a;
-  --accent-2: #e6a56c;
+  /* Mobileye blue (2022 logo, cobalt). White text on it is 9.8:1. */
+  --accent: #1e2dba;
+  --accent-2: #5b6cf0;
   --accent-grad: linear-gradient(180deg, var(--accent-2), var(--accent));
-  --accent-soft: rgb(194 115 58 / 0.14);
+  --accent-soft: rgb(30 45 186 / 0.12);
   --ink: #161412;
   --ink-text: #ffffff;
   --ok: #2b9a63;
