@@ -51,6 +51,10 @@ export interface FlashEvent {
   bytesTotal: number | null;
   entities: EntityProgress[];
   updateId: string | null;
+  /** Milliseconds since the flow started. */
+  elapsedMs?: number;
+  /** Verbose log line (requests, hashes, timings). Such events only add to the log. */
+  detail?: string | null;
 }
 
 export const FLASH_PROGRESS_EVENT = "sovd://updates/progress";

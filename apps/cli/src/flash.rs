@@ -40,6 +40,7 @@ pub async fn run(
     client: &SovdClient,
     args: &FlashArgs,
     json: bool,
+    verbose: bool,
     out: &mut impl Write,
 ) -> Result<(), CliError> {
     let plan = args.plan();
@@ -75,7 +76,10 @@ pub async fn run(
 
     let flow = run_flash(client, &plan, cancel, sink);
     let print = async {
-        let mut printer = Printer::default();
+        let mut printer = Printer {
+            verbose,
+            ..Printer::default()
+        };
         while let Some(event) = rx.recv().await {
             printer.print(out, json, &event)?;
         }
@@ -112,6 +116,7 @@ pub async fn run(
 /// Remembers what was printed last, so a line appears only on change.
 #[derive(Default)]
 struct Printer {
+    verbose: bool,
     stage: Option<FlashStage>,
     message: Option<String>,
     decile: Option<u8>,
@@ -122,6 +127,15 @@ impl Printer {
         if json {
             serde_json::to_writer(&mut *out, e)?;
             writeln!(out)?;
+            return Ok(());
+        }
+        if let Some(d) = &e.detail {
+            if self.verbose {
+                #[allow(clippy::cast_precision_loss)]
+                let at = e.elapsed_ms as f64 / 1000.0;
+                writeln!(out, "        +{at:.3}s {d}")?;
+                out.flush()?;
+            }
             return Ok(());
         }
         // Whole tens only; the cast cannot overflow after the clamp.

@@ -196,9 +196,27 @@ async fn stepwise_flash_uploads_registers_and_completes() {
     let last_upload = ev
         .iter()
         .rev()
-        .find(|e| e.stage == FlashStage::Uploading)
+        .find(|e| e.stage == FlashStage::Uploading && e.detail.is_none())
         .unwrap();
     assert_eq!(last_upload.bytes_sent, Some(300_000));
+    // Verbose lines for the log: hash, requests, status changes and timings.
+    let details: Vec<&str> = ev.iter().filter_map(|e| e.detail.as_deref()).collect();
+    for needle in [
+        "SHA-256",
+        "POST ",
+        "Uploaded in",
+        "Registered as firmware-v1",
+        "/prepare",
+        "Prepare phase took",
+        "GET status",
+        "Execute phase took",
+        "Flow finished after",
+    ] {
+        assert!(
+            details.iter().any(|d| d.contains(needle)),
+            "no detail with {needle:?} in {details:#?}"
+        );
+    }
     assert!(ev
         .iter()
         .any(|e| e.message.as_deref() == Some("writing flash") && e.entities.len() == 1));

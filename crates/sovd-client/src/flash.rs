@@ -103,6 +103,14 @@ pub struct FlashEvent {
     pub entities: Vec<EntityProgress>,
     /// The registered update id, once known.
     pub update_id: Option<String>,
+    /// Milliseconds since the flow started.
+    #[serde(default)]
+    pub elapsed_ms: u64,
+    /// A verbose, technical line for logs (requests, hashes, timings, status
+    /// changes). Events that carry one only add to the log: their progress
+    /// fields repeat the last known values.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
 }
 
 /// How the flow ended, when it did not succeed.
@@ -145,9 +153,35 @@ pub fn overall(range: (f32, f32), stage_percent: f32) -> f32 {
 struct Reporter {
     sink: EventSink,
     update_id: Option<String>,
+    started: Instant,
+}
+
+fn millis(since: Instant) -> u64 {
+    u64::try_from(since.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
+/// `1.234 s`
+fn secs(d: Duration) -> String {
+    format!("{:.3} s", d.as_secs_f64())
 }
 
 impl Reporter {
+    /// A log-only event: `text` in `detail`, progress as given.
+    fn detail(&self, stage: FlashStage, overall_percent: f32, text: impl Into<String>) {
+        (self.sink)(FlashEvent {
+            stage,
+            overall_percent,
+            stage_percent: None,
+            message: None,
+            bytes_sent: None,
+            bytes_total: None,
+            entities: Vec::new(),
+            update_id: self.update_id.clone(),
+            elapsed_ms: millis(self.started),
+            detail: Some(text.into()),
+        });
+    }
+
     fn emit(
         &self,
         stage: FlashStage,
@@ -164,6 +198,8 @@ impl Reporter {
             bytes_total: None,
             entities: Vec::new(),
             update_id: self.update_id.clone(),
+            elapsed_ms: millis(self.started),
+            detail: None,
         });
     }
 }
@@ -182,8 +218,22 @@ pub async fn run_flash(
     let mut rep = Reporter {
         sink: on_event,
         update_id: None,
+        started: Instant::now(),
     };
     let result = run_inner(client, plan, &cancel, &mut rep).await;
+    let total = secs(rep.started.elapsed());
+    match &result {
+        Ok(_) => rep.detail(
+            FlashStage::Executing,
+            100.0,
+            format!("Flow finished after {total}"),
+        ),
+        Err(e) => rep.detail(
+            FlashStage::Executing,
+            0.0,
+            format!("Flow stopped after {total}: {e}"),
+        ),
+    }
     match &result {
         Ok(_) => rep.emit(
             FlashStage::Completed,
@@ -232,7 +282,36 @@ async fn run_inner(
         None,
         Some(format!("Checking {file_name}")),
     );
+    rep.detail(
+        FlashStage::Hashing,
+        0.0,
+        format!(
+            "Plan: package {}, target {}, upload to {}/bulk-data/{}, updates on {}, mode {:?}, update id {id}",
+            plan.package.display(),
+            plan.target_entity,
+            upload_to.segments().join("/"),
+            plan.category,
+            updates_entity
+                .as_ref()
+                .map_or_else(|| "vehicle level".to_owned(), |e| e.segments().join("/")),
+            plan.mode,
+        ),
+    );
+    rep.detail(
+        FlashStage::Hashing,
+        0.0,
+        format!("Server base URI {}", client.base_url()),
+    );
+    let t = Instant::now();
     let (size, digest) = sha256_file(&plan.package).await?;
+    rep.detail(
+        FlashStage::Hashing,
+        0.0,
+        format!(
+            "Package is {size} bytes, SHA-256 {digest} (hashed in {})",
+            secs(t.elapsed())
+        ),
+    );
     check_cancel(cancel)?;
 
     // 2. Upload to bulk data, with byte progress.
@@ -254,6 +333,8 @@ async fn run_inner(
             bytes_total: Some(total),
             entities: Vec::new(),
             update_id: None,
+            elapsed_ms: 0,
+            detail: None,
         });
     });
     rep.emit(
@@ -262,6 +343,17 @@ async fn run_inner(
         Some(0.0),
         Some("Uploading package".into()),
     );
+    rep.detail(
+        FlashStage::Uploading,
+        0.0,
+        format!(
+            "POST {}{}/bulk-data/{} ({size} bytes, application/octet-stream)",
+            client.base_url(),
+            upload_to.segments().join("/"),
+            plan.category
+        ),
+    );
+    let t = Instant::now();
     let upload = client.upload_bulk_data_file(
         upload_to,
         &plan.category,
@@ -276,6 +368,19 @@ async fn run_inner(
         })?,
         () = cancel.cancelled() => return Err(FlashError::Cancelled),
     };
+    let took = t.elapsed();
+    // Precision loss is fine for a throughput figure.
+    #[allow(clippy::cast_precision_loss)]
+    let rate = size as f64 / took.as_secs_f64().max(0.001) / 1_000_000.0;
+    rep.detail(
+        FlashStage::Uploading,
+        overall(W_UPLOAD, 100.0),
+        format!(
+            "Uploaded in {} ({rate:.2} MB/s), stored as {}",
+            secs(took),
+            bulk.uri()
+        ),
+    );
 
     // 3. Register the update package.
     rep.emit(
@@ -304,6 +409,19 @@ async fn run_inner(
             routine_signature: None,
         }],
     };
+    let updates_path = updates_entity
+        .as_ref()
+        .map_or_else(String::new, |e| format!("{}/", e.segments().join("/")));
+    rep.detail(
+        FlashStage::Registering,
+        overall(W_REGISTER, 0.0),
+        format!(
+            "POST {}{updates_path}updates manifest {}",
+            client.base_url(),
+            serde_json::to_string(&manifest).unwrap_or_default()
+        ),
+    );
+    let t = Instant::now();
     let update_id = client
         .register_update(updates_entity.as_ref(), &manifest)
         .await
@@ -318,6 +436,11 @@ async fn run_inner(
             }
         })?;
     rep.update_id = Some(update_id.clone());
+    rep.detail(
+        FlashStage::Registering,
+        overall(W_REGISTER, 0.0),
+        format!("Registered as {update_id} in {}", secs(t.elapsed())),
+    );
     rep.emit(
         FlashStage::Registering,
         overall(W_REGISTER, 100.0),
@@ -331,6 +454,15 @@ async fn run_inner(
     let timeout = plan.phase_timeout_secs;
     match plan.mode {
         FlashMode::Stepwise => {
+            rep.detail(
+                FlashStage::Preparing,
+                overall(W_PREPARE, 0.0),
+                format!(
+                    "PUT {}{updates_path}updates/{update_id}/prepare",
+                    client.base_url()
+                ),
+            );
+            let t = Instant::now();
             client
                 .prepare_update(updates_entity.as_ref(), &update_id)
                 .await
@@ -349,6 +481,20 @@ async fn run_inner(
                 rep,
             )
             .await?;
+            rep.detail(
+                FlashStage::Preparing,
+                overall(W_PREPARE, 100.0),
+                format!("Prepare phase took {}", secs(t.elapsed())),
+            );
+            rep.detail(
+                FlashStage::Executing,
+                overall(W_EXECUTE, 0.0),
+                format!(
+                    "PUT {}{updates_path}updates/{update_id}/execute",
+                    client.base_url()
+                ),
+            );
+            let t = Instant::now();
             client
                 .execute_update(updates_entity.as_ref(), &update_id)
                 .await
@@ -367,8 +513,22 @@ async fn run_inner(
                 rep,
             )
             .await?;
+            rep.detail(
+                FlashStage::Executing,
+                100.0,
+                format!("Execute phase took {}", secs(t.elapsed())),
+            );
         }
         FlashMode::Automated => {
+            rep.detail(
+                FlashStage::Preparing,
+                overall(W_PREPARE, 0.0),
+                format!(
+                    "PUT {}{updates_path}updates/{update_id}/automated",
+                    client.base_url()
+                ),
+            );
+            let t = Instant::now();
             client
                 .automated_update(updates_entity.as_ref(), &update_id)
                 .await
@@ -388,6 +548,11 @@ async fn run_inner(
                 rep,
             )
             .await?;
+            rep.detail(
+                FlashStage::Executing,
+                100.0,
+                format!("Automated update took {}", secs(t.elapsed())),
+            );
         }
     }
     Ok(update_id)
@@ -407,7 +572,10 @@ async fn wait_for_phase(
     rep: &Reporter,
 ) -> Result<(), FlashError> {
     let started = Instant::now();
+    let mut last_seen: Option<String> = None;
+    let mut polls: u32 = 0;
     loop {
+        polls = polls.saturating_add(1);
         let stage = if until == UpdatePhase::Prepare {
             FlashStage::Preparing
         } else {
@@ -416,6 +584,27 @@ async fn wait_for_phase(
         match client.update_status(entity, id).await {
             Ok(status) => {
                 report_status(rep, &status);
+                let seen = status_line(&status);
+                if last_seen.as_deref() != Some(seen.as_str()) {
+                    let (_, range) = phase_range(status.phase);
+                    let pct = status.progress.map_or(0.0, f32::from);
+                    rep.detail(
+                        stage,
+                        overall(
+                            range,
+                            if status.status == UpdateState::Completed {
+                                100.0
+                            } else {
+                                pct
+                            },
+                        ),
+                        format!(
+                            "GET status (poll {polls}, {}): {seen}",
+                            secs(started.elapsed())
+                        ),
+                    );
+                    last_seen = Some(seen);
+                }
                 match status.status {
                     UpdateState::Failed => {
                         return Err(FlashError::PhaseFailed {
@@ -445,11 +634,46 @@ async fn wait_for_phase(
     }
 }
 
-fn report_status(rep: &Reporter, s: &UpdateStatus) {
-    let (stage, range) = match s.phase {
+fn phase_range(phase: UpdatePhase) -> (FlashStage, (f32, f32)) {
+    match phase {
         UpdatePhase::Prepare => (FlashStage::Preparing, W_PREPARE),
         UpdatePhase::Execute => (FlashStage::Executing, W_EXECUTE),
-    };
+    }
+}
+
+/// One line describing a status answer, e.g.
+/// `execute inProgress 40% "writing block 3/8"; bcm inProgress 40%`.
+fn status_line(s: &UpdateStatus) -> String {
+    use std::fmt::Write as _;
+    let mut line = format!("{} {}", wire_name(&s.phase), wire_name(&s.status));
+    if let Some(p) = s.progress {
+        let _ = write!(line, " {p}%");
+    }
+    if let Some(step) = &s.step {
+        let _ = write!(line, " \"{step}\"");
+    }
+    for e in s.subprogress.iter().flatten() {
+        let _ = write!(line, "; {} {}", e.entity, wire_name(&e.status));
+        if let Some(p) = e.progress {
+            let _ = write!(line, " {p}%");
+        }
+    }
+    if let Some(m) = s.error_message() {
+        let _ = write!(line, "; error: {m}");
+    }
+    line
+}
+
+/// How a unit enum is spelled on the wire, e.g. `inProgress`.
+fn wire_name(v: &impl Serialize) -> String {
+    serde_json::to_value(v)
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_owned))
+        .unwrap_or_default()
+}
+
+fn report_status(rep: &Reporter, s: &UpdateStatus) {
+    let (stage, range) = phase_range(s.phase);
     let pct = match s.status {
         UpdateState::Completed => Some(100.0),
         _ => s.progress.map(f32::from),
@@ -466,6 +690,8 @@ fn report_status(rep: &Reporter, s: &UpdateStatus) {
         bytes_total: None,
         entities: s.subprogress.clone().unwrap_or_default(),
         update_id: rep.update_id.clone(),
+        elapsed_ms: millis(rep.started),
+        detail: None,
     });
 }
 

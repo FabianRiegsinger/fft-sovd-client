@@ -71,6 +71,10 @@ pub struct Cli {
     #[arg(long, global = true)]
     pub json: bool,
 
+    /// Print more: for flash, every request, hash, status change and timing.
+    #[arg(long, short = 'v', global = true)]
+    pub verbose: bool,
+
     #[command(subcommand)]
     pub command: Command,
 }
@@ -170,8 +174,10 @@ desktop app's Flash panel:
                (--automated runs 4 and 5 as one PUT .../automated)
 
 Before and after, the target's sw.version is read and printed, so you can see the \
-version change. Progress is printed as one line per stage change or 10 % step; with \
---json every progress event is one JSON object per line. Ctrl-C stops waiting; the \
+version change. Progress is printed as one line per stage change or 10 % step; \
+--verbose adds every request, the package hash, each status change and how long \
+each phase took. With --json every progress event is one JSON object per line \
+(verbose lines carry a \"detail\" field). Ctrl-C stops waiting; the \
 server may still finish the update, because SOVD has no call to abort it.",
         after_help = "Examples:\n  \
 # local test server (server/start.sh)\n  \
@@ -456,7 +462,7 @@ pub async fn run(cli: &Cli, out: &mut impl Write) -> Result<(), CliError> {
         }
         Command::Data(cmd) => run_data(&client, cmd, json, out).await?,
         Command::Faults(cmd) => run_faults(&client, cmd, json, out).await?,
-        Command::Flash(args) => flash::run(&client, args, json, out).await?,
+        Command::Flash(args) => flash::run(&client, args, json, cli.verbose, out).await?,
     }
     Ok(())
 }
