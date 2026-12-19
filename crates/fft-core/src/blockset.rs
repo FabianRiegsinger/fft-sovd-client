@@ -328,8 +328,7 @@ impl BlockSet {
             .iter()
             .map(|(p, _, _)| {
                 p.file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default()
+                    .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
             })
             .collect();
         let detected = match &rules.pattern {
