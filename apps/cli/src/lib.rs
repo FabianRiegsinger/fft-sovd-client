@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use fft_core::activity::ActivityLog;
+use fft_core::settings::Settings;
 use std::str::FromStr;
 use std::time::Duration;
 
@@ -17,6 +18,7 @@ use serde::Serialize;
 use sovd_client::models::DataCategory;
 use sovd_client::{DataQuery, EntityKind, EntityRef, FaultQuery, SovdClient};
 
+mod config;
 mod flash;
 mod table;
 
@@ -76,6 +78,10 @@ pub struct Cli {
     #[command(flatten)]
     pub conn: Connection,
 
+    /// Ignore the settings file; use only flags, environment and built-in defaults.
+    #[arg(long, global = true)]
+    pub no_config: bool,
+
     /// Print JSON instead of tables.
     #[arg(long, global = true)]
     pub json: bool,
@@ -106,21 +112,50 @@ pub struct Cli {
 pub struct Connection {
     /// Server root (unversioned), e.g. `http://host:7690/sovd`. The SOVD
     /// version is picked from its version-info.
-    #[arg(long, short = 'u', env = "FFT_SOVD_URL", default_value = DEFAULT_URL, global = true)]
-    pub url: String,
+    /// Default: connection.url from the settings, else `http://localhost:7690/sovd`.
+    #[arg(long, short = 'u', env = "FFT_SOVD_URL", global = true)]
+    pub url: Option<String>,
 
     /// Treat --url as the versioned base URI (e.g. .../sovd/v1) and skip
     /// version discovery.
     #[arg(long, global = true)]
     pub no_discover: bool,
 
-    /// Bearer token sent with every request.
+    /// Bearer token sent with every request. [default: connection.token from the settings]
     #[arg(long, env = "FFT_SOVD_TOKEN", hide_env_values = true, global = true)]
     pub token: Option<String>,
 
-    /// Request timeout in seconds.
-    #[arg(long, default_value_t = 30, global = true)]
+    /// Request timeout in seconds. [default: connection.timeoutSecs from the settings, else 30]
+    #[arg(long, global = true)]
+    pub timeout: Option<u64>,
+}
+
+/// Connection values after applying the settings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Resolved {
+    pub url: String,
+    pub token: Option<String>,
     pub timeout: u64,
+}
+
+impl Connection {
+    /// Flags and environment win over the settings file.
+    #[must_use]
+    pub fn resolve(&self, settings: &Settings) -> Resolved {
+        let c = &settings.connection;
+        Resolved {
+            url: self
+                .url
+                .clone()
+                .or_else(|| (!c.url.is_empty()).then(|| c.url.clone()))
+                .unwrap_or_else(|| DEFAULT_URL.to_owned()),
+            token: self
+                .token
+                .clone()
+                .or_else(|| c.token.clone().filter(|t| !t.is_empty())),
+            timeout: self.timeout.unwrap_or(c.timeout_secs).max(1),
+        }
+    }
 }
 
 #[derive(Debug, Subcommand)]
@@ -183,6 +218,20 @@ after flashing. Prints \"unknown\" (or null with --json) if the component has no
     /// Read faults (diagnostic trouble codes).
     #[command(subcommand)]
     Faults(FaultsCmd),
+    /// Show or change the settings shared with the desktop app.
+    #[command(subcommand)]
+    #[command(
+        long_about = "Show or change the settings shared with the desktop app (its Settings \
+window, Cmd+, on macOS, Ctrl+, elsewhere). The CLI uses them as defaults: \
+connection.url, connection.token and connection.timeoutSecs for every command; \
+flash.uploadTo, flash.category, flash.updatesOn, flash.mode, flash.pollMs, \
+flash.phaseTimeoutSecs and flash.checkVersion for flash; logging.cli (log every run) \
+and logging.path / logging.details for the activity log. Flags and environment \
+variables always win; --no-config ignores the file. FFT_SOVD_CONFIG points at \
+another settings file.",
+        after_help = "Examples:\n  fft-sovd config show\n  fft-sovd config set connection.url http://10.0.0.5:7690/sovd\n  fft-sovd config set flash.mode automated\n  fft-sovd config get flash.uploadTo"
+    )]
+    Config(ConfigCmd),
     /// Flash a package: upload, register, prepare and execute an update.
     #[command(
         long_about = "Flash a software package to a component, in the same steps as the \
@@ -220,11 +269,12 @@ pub struct FlashArgs {
     #[arg(long, short = 't')]
     pub target: String,
     /// Entity whose bulk-data store receives the file, e.g. apps/update-example.
+    /// [default: flash.uploadTo from the settings, else apps/update-example]
     #[arg(long)]
-    pub upload_to: EntityArg,
-    /// Bulk-data category to upload into.
-    #[arg(long, default_value = "updates")]
-    pub category: String,
+    pub upload_to: Option<EntityArg>,
+    /// Bulk-data category to upload into. [default: flash.category, else updates]
+    #[arg(long)]
+    pub category: Option<String>,
     /// Update id. Defaults to the file name plus a timestamp, unique per run.
     #[arg(long)]
     pub id: Option<String>,
@@ -236,17 +286,35 @@ pub struct FlashArgs {
     #[arg(long)]
     pub updates_on: Option<EntityArg>,
     /// Use one automated call instead of prepare + execute.
-    #[arg(long)]
+    #[arg(long, conflicts_with = "stepwise")]
     pub automated: bool,
-    /// Time between status polls, in milliseconds.
-    #[arg(long, default_value_t = 1000)]
-    pub poll_ms: u64,
-    /// Give up on a phase after this many seconds.
+    /// Prepare, then execute, even if the settings choose automated.
+    #[arg(long)]
+    pub stepwise: bool,
+    /// Time between status polls, in milliseconds. [default: flash.pollMs, else 1000]
+    #[arg(long)]
+    pub poll_ms: Option<u64>,
+    /// Give up on a phase after this many seconds. [default: flash.phaseTimeoutSecs; 0 = never]
     #[arg(long)]
     pub phase_timeout: Option<u64>,
     /// Do not read the target's sw.version before and after flashing.
     #[arg(long)]
     pub no_version_check: bool,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ConfigCmd {
+    /// Print where the settings file is.
+    Path,
+    /// Print every setting with its value (JSON with --json).
+    Show,
+    /// Print one setting, e.g. connection.url.
+    Get { key: String },
+    /// Change one setting, e.g. `set flash.mode automated`. Values are JSON
+    /// (true, 30, "text") or plain text.
+    Set { key: String, value: String },
+    /// Put every setting back to its default.
+    Reset,
 }
 
 #[derive(Debug, Subcommand)]
@@ -388,21 +456,29 @@ pub enum CliError {
     Json(#[from] serde_json::Error),
     #[error("flash {0}")]
     Flash(#[from] sovd_client::flash::FlashError),
+    #[error(transparent)]
+    Settings(#[from] fft_core::settings::SettingsError),
+    #[error("{0}")]
+    Usage(String),
 }
 
 /// Builds the client: discovers the SOVD version unless `--no-discover`.
 ///
 /// # Errors
 /// Invalid URL, or the discovery request failed.
-pub async fn connect(conn: &Connection) -> Result<SovdClient, sovd_client::Error> {
-    let mut builder = SovdClient::builder().timeout(Duration::from_secs(conn.timeout));
-    if let Some(t) = &conn.token {
+pub async fn connect(
+    conn: &Connection,
+    settings: &Settings,
+) -> Result<SovdClient, sovd_client::Error> {
+    let r = conn.resolve(settings);
+    let mut builder = SovdClient::builder().timeout(Duration::from_secs(r.timeout));
+    if let Some(t) = &r.token {
         builder = builder.bearer_token(t);
     }
     if conn.no_discover {
-        builder.base_url(&conn.url).build()
+        builder.base_url(&r.url).build()
     } else {
-        SovdClient::discover(&conn.url, builder).await
+        SovdClient::discover(&r.url, builder).await
     }
 }
 
@@ -411,11 +487,18 @@ pub async fn connect(conn: &Connection) -> Result<SovdClient, sovd_client::Error
 /// # Errors
 /// Server, transport or output errors.
 pub async fn run(cli: &Cli, out: &mut impl Write) -> Result<(), CliError> {
-    let log = cli.activity_log();
+    if let Command::Config(cmd) = &cli.command {
+        return config::run(cmd, cli.json, out);
+    }
+    let settings = cli.settings();
+    let log = cli.activity_log(&settings);
     let (action, target) = cli.command.describe();
-    log.log("usage", &format!("{action} {target} on {}", cli.conn.url));
+    log.log(
+        "usage",
+        &format!("{action} {target} on {}", cli.conn.resolve(&settings).url),
+    );
     let started = Instant::now();
-    let result = run_command(cli, &log, out).await;
+    let result = run_command(cli, &settings, &log, out).await;
     let error = result.as_ref().err().map(ToString::to_string);
     log.usage(
         action,
@@ -427,25 +510,44 @@ pub async fn run(cli: &Cli, out: &mut impl Write) -> Result<(), CliError> {
 }
 
 impl Cli {
-    /// The log `--log-file` asks for, or a disabled one. A log that cannot
-    /// be opened is reported on stderr and does not stop the command.
+    /// The settings file, unless `--no-config`. A broken file is reported on
+    /// stderr and the defaults are used.
     #[must_use]
-    pub fn activity_log(&self) -> ActivityLog {
-        let Some(path) = &self.log_file else {
+    pub fn settings(&self) -> Settings {
+        if self.no_config {
+            return Settings::default();
+        }
+        Settings::load().unwrap_or_else(|e| {
+            eprintln!("warning: {e}; using default settings");
+            Settings::default()
+        })
+    }
+
+    /// The log `--log-file` (or the `logging.cli` setting) asks for, or a
+    /// disabled one. A log that cannot be opened is reported on stderr and
+    /// does not stop the command.
+    #[must_use]
+    pub fn activity_log(&self, settings: &Settings) -> ActivityLog {
+        let logging = &settings.logging;
+        let path = match &self.log_file {
+            Some(p) if !p.as_os_str().is_empty() => Some(p.clone()),
+            Some(_) => None,
+            None if logging.cli => None,
+            None => return ActivityLog::disabled(),
+        };
+        let path = path
+            .or_else(|| (!logging.path.is_empty()).then(|| PathBuf::from(&logging.path)))
+            .or_else(fft_core::paths::default_log_file);
+        let Some(path) = path else {
             return ActivityLog::disabled();
         };
-        let path = if path.as_os_str().is_empty() {
-            match fft_core::paths::default_log_file() {
-                Some(p) => p,
-                None => return ActivityLog::disabled(),
-            }
-        } else {
-            path.clone()
-        };
-        ActivityLog::open(&path, "cli").unwrap_or_else(|e| {
-            eprintln!("warning: cannot write log file {}: {e}", path.display());
-            ActivityLog::disabled()
-        })
+        ActivityLog::open(&path, "cli").map_or_else(
+            |e| {
+                eprintln!("warning: cannot write log file {}: {e}", path.display());
+                ActivityLog::disabled()
+            },
+            |l| l.with_details(logging.details),
+        )
     }
 }
 
@@ -469,12 +571,18 @@ impl Command {
                 ("faults get", format!("{} {code}", path(&entity.0)))
             }
             Self::Flash(f) => ("flash", format!("{} -> {}", f.package.display(), f.target)),
+            Self::Config(_) => ("config", String::new()),
         }
     }
 }
 
-async fn run_command(cli: &Cli, log: &ActivityLog, out: &mut impl Write) -> Result<(), CliError> {
-    let client = connect(&cli.conn).await?;
+async fn run_command(
+    cli: &Cli,
+    settings: &Settings,
+    log: &ActivityLog,
+    out: &mut impl Write,
+) -> Result<(), CliError> {
+    let client = connect(&cli.conn, settings).await?;
     let json = cli.json;
     match &cli.command {
         Command::Info => {
@@ -547,7 +655,10 @@ async fn run_command(cli: &Cli, log: &ActivityLog, out: &mut impl Write) -> Resu
         }
         Command::Data(cmd) => run_data(&client, cmd, json, out).await?,
         Command::Faults(cmd) => run_faults(&client, cmd, json, out).await?,
-        Command::Flash(args) => flash::run(&client, args, json, cli.verbose, log, out).await?,
+        Command::Flash(args) => {
+            flash::run(&client, args, settings, json, cli.verbose, log, out).await?;
+        }
+        Command::Config(cmd) => config::run(cmd, json, out)?,
     }
     Ok(())
 }
@@ -788,9 +899,9 @@ mod tests {
         let Command::Flash(f) = cli.command else {
             panic!("not a flash command")
         };
-        assert_eq!(f.upload_to.0, EntityRef::app("ota_manager"));
+        assert_eq!(f.upload_to.unwrap().0, EntityRef::app("ota_manager"));
         assert!(f.automated);
-        assert_eq!(f.category, "updates");
+        assert!(f.category.is_none());
     }
 
     #[test]
@@ -800,6 +911,59 @@ mod tests {
         let c: ComponentArg = "apps/x".parse().unwrap();
         assert_eq!(c.0, EntityRef::app("x"));
         assert!("".parse::<ComponentArg>().is_err());
+    }
+
+    #[test]
+    fn flags_win_over_settings_and_settings_over_defaults() {
+        let mut settings = Settings::default();
+        settings.connection.url = "http://saved:7690/sovd".into();
+        settings.connection.timeout_secs = 7;
+        settings.flash.mode = fft_core::settings::FlashModeSetting::Automated;
+        settings.flash.upload_to = "apps/ota".into();
+
+        let cli = Cli::try_parse_from(["fft-sovd", "flash", "fw.bin", "-t", "bcm"]).unwrap();
+        let r = cli.conn.resolve(&settings);
+        assert_eq!(r.url, "http://saved:7690/sovd");
+        assert_eq!(r.timeout, 7);
+        let Command::Flash(f) = &cli.command else {
+            panic!()
+        };
+        let plan = f.plan(&settings).unwrap();
+        assert_eq!(plan.upload_to, EntityRef::app("ota"));
+        assert_eq!(plan.mode, sovd_client::flash::FlashMode::Automated);
+        assert_eq!(plan.category, "updates");
+
+        let cli = Cli::try_parse_from([
+            "fft-sovd",
+            "-u",
+            "http://flag/sovd",
+            "--timeout",
+            "3",
+            "flash",
+            "fw.bin",
+            "-t",
+            "bcm",
+            "--upload-to",
+            "apps/x",
+            "--stepwise",
+        ])
+        .unwrap();
+        let r = cli.conn.resolve(&settings);
+        assert_eq!((r.url.as_str(), r.timeout), ("http://flag/sovd", 3));
+        let Command::Flash(f) = &cli.command else {
+            panic!()
+        };
+        let plan = f.plan(&settings).unwrap();
+        assert_eq!(plan.upload_to, EntityRef::app("x"));
+        assert_eq!(plan.mode, sovd_client::flash::FlashMode::Stepwise);
+
+        let r = cli.conn.resolve(&Settings::default());
+        assert_eq!(r.url, "http://flag/sovd");
+        let none = Cli::try_parse_from(["fft-sovd", "info"]).unwrap();
+        // The built-in default when neither flag nor settings give a URL.
+        let mut empty = Settings::default();
+        empty.connection.url.clear();
+        assert_eq!(none.conn.resolve(&empty).url, DEFAULT_URL);
     }
 
     #[test]

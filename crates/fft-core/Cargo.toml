@@ -12,6 +12,7 @@ sovd-client = { path = "../sovd-client" }
 dirs = "7"
 serde.workspace = true
 serde_json.workspace = true
+thiserror.workspace = true
 
 [dev-dependencies]
 tempfile = "3"

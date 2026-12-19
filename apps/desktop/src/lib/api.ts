@@ -105,6 +105,9 @@ export function valueText(data: unknown): string {
     const keys = Object.keys(o);
     if (keys.length === 1) return valueText(o[keys[0]]);
   }
+  if (Array.isArray(data) && data.every((x) => typeof x !== "object" || x === null)) {
+    return data.map((x) => valueText(x)).join(", ");
+  }
   if (typeof data === "string") return data;
   if (typeof data === "number" || typeof data === "boolean") return String(data);
   return JSON.stringify(data);

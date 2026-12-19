@@ -45,8 +45,9 @@
   color-scheme: light dark;
 }
 
+/* Dark: follows the OS unless Settings pick a theme (data-theme on <html>). */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --bg: #141210;
     --bg-glow-1: #4a2e1a;
     --bg-glow-2: #241f2c;
@@ -71,6 +72,32 @@
     --night: linear-gradient(150deg, #3a2a1f 0%, #1a1513 55%, #0d0c0b 100%);
   }
 }
+:root[data-theme="dark"] {
+  --bg: #141210;
+  --bg-glow-1: #4a2e1a;
+  --bg-glow-2: #241f2c;
+  --bg-glow-3: #1a2026;
+
+  --glass: rgb(38 34 31 / 0.5);
+  --glass-strong: rgb(48 43 39 / 0.72);
+  --glass-border: rgb(255 255 255 / 0.08);
+  --glass-shadow: 0 1px 0 rgb(255 255 255 / 0.05) inset, 0 12px 32px -12px rgb(0 0 0 / 0.6);
+
+  --surface-2: rgb(255 255 255 / 0.05);
+  --border: rgb(255 255 255 / 0.09);
+
+  --text: #f1ece7;
+  --text-muted: #9a928a;
+  --accent: #d9874b;
+  --accent-2: #f0b07a;
+  --accent-soft: rgb(217 135 75 / 0.18);
+  --ink: #f1ece7;
+  --ink-text: #161412;
+
+  --night: linear-gradient(150deg, #3a2a1f 0%, #1a1513 55%, #0d0c0b 100%);
+  color-scheme: dark;
+}
+:root[data-theme="light"] { color-scheme: light; }
 
 * { box-sizing: border-box; }
 

@@ -2,6 +2,7 @@
   import { onDestroy, onMount } from "svelte";
   import { api, errorText } from "../lib/api";
   import { refreshSummary, vehicle } from "../lib/connection.svelte";
+  import { parseEntity, prefs } from "../lib/settings.svelte";
   import {
     formatBytes,
     isFinal,
@@ -23,6 +24,27 @@
   let uploadId = $state("update-example");
   let category = $state("updates");
   let updateId = $state("");
+  let updatesOn = $state("");
+  let confirming = $state(false);
+
+  // Start from the defaults in Settings; they apply again whenever saved.
+  $effect(() => {
+    const f = prefs.value?.flash;
+    if (!f || running) return;
+    mode = f.mode;
+    category = f.category;
+    updatesOn = f.updatesOn;
+    const up = parseEntity(f.uploadTo);
+    if (up) {
+      uploadKind = up.kind;
+      uploadId = up.id;
+    }
+  });
+  $effect(() => {
+    const d = prefs.value?.appearance.showDetails;
+    if (d !== undefined) showDetails = d;
+  });
+  const checkVersion = $derived(prefs.value?.flash.checkVersion ?? true);
 
   // The target follows the component selected on the left (not mid-run);
   // typing any id still works.
@@ -39,7 +61,7 @@
     const target = targetEntity.trim();
     installedVersion = undefined;
     clearTimeout(versionTimer);
-    if (!target) return;
+    if (!target || !checkVersion) return;
     versionTimer = setTimeout(async () => {
       const v = await api.softwareVersion(target).catch(() => null);
       if (targetEntity.trim() === target) installedVersion = v;
@@ -138,7 +160,7 @@
 
   async function readVersionAfter() {
     const run = flashed;
-    if (!run) return;
+    if (!run || !checkVersion) return;
     const after = await api.softwareVersion(run.target).catch(() => null);
     if (flashed === run) {
       flashed = { ...run, after };
@@ -151,7 +173,13 @@
     if (p) packagePath = p;
   }
 
+  function requestStart() {
+    if (prefs.value?.flash.confirm ?? true) confirming = true;
+    else start();
+  }
+
   async function start() {
+    confirming = false;
     startError = null;
     flashed = { target: targetEntity.trim(), before: installedVersion };
     log = [];
@@ -167,7 +195,10 @@
         category: category.trim() || "updates",
         updateId: updateId.trim() || null,
         targetEntity: targetEntity.trim(),
+        updatesEntity: updatesOn.trim() ? parseEntity(updatesOn) : null,
         mode,
+        pollIntervalMs: prefs.value?.flash.pollMs ?? 1000,
+        phaseTimeoutSecs: prefs.value?.flash.phaseTimeoutSecs || null,
       });
     } catch (e) {
       current = null;
@@ -257,10 +288,28 @@
           <span class="label">Update id</span>
           <input placeholder="automatic: file name + time" bind:value={updateId} disabled={running} />
         </label>
+        <label class="field grow">
+          <span class="label">Updates collection on</span>
+          <input placeholder="vehicle level, or e.g. apps/ota_manager" bind:value={updatesOn} disabled={running} />
+        </label>
       </div>
     {/if}
 
     {/if}
+    {#if confirming}
+      <div class="confirm" role="alertdialog" aria-label="Confirm flashing">
+        <p>
+          Flash <strong>{packageName}</strong> to <strong>{targetEntity.trim()}</strong>{#if installedVersion}, which has <code>{installedVersion}</code> installed{/if}?
+          The ECU is reprogrammed; once flashing has started it cannot be stopped from here.
+        </p>
+        <div class="actions">
+          <button onclick={() => (confirming = false)}>Cancel</button>
+          <button class="primary" onclick={start}>Flash now</button>
+        </div>
+      </div>
+    {/if}
+
+    {#if !confirming}
     <div class="actions">
       {#if startError}<span class="error-text">{startError}</span>{/if}
       {#if running}
@@ -268,9 +317,10 @@
           {cancelling ? "Stopping…" : "Cancel"}
         </button>
       {:else}
-        <button class="primary" onclick={start} disabled={!canStart}>Start flashing</button>
+        <button class="primary" onclick={requestStart} disabled={!canStart}>Start flashing</button>
       {/if}
     </div>
+    {/if}
   </div>
 
   {#if current}
@@ -385,6 +435,9 @@
   }
 
   .card { display: flex; flex-direction: column; gap: 16px; padding: 18px 20px; }
+  .confirm { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border-radius: 14px;
+    background: color-mix(in srgb, var(--accent) 12%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); }
+  .confirm p { margin: 0; font-size: 13px; }
   .run-summary { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; margin-top: -6px; }
   .run-summary .mono { font-weight: 600; }
   /* The night card swaps the palette; re-read it here. */

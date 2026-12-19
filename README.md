@@ -58,11 +58,14 @@ machine without a desktop session, e.g. a test bench or CI runner.
 
 | Option | Env | Default | |
 | --- | --- | --- | --- |
-| `-u`, `--url` | `FFT_SOVD_URL` | `http://localhost:7690/sovd` | Server root; the SOVD version is discovered from its version-info |
+| `-u`, `--url` | `FFT_SOVD_URL` | `connection.url` setting, else `http://localhost:7690/sovd` | Server root; the SOVD version is discovered from its version-info |
 | `--no-discover` | | off | Treat `--url` as the versioned base URI (e.g. `.../sovd/v1`) |
-| `--token` | `FFT_SOVD_TOKEN` | none | Bearer token sent with every request |
-| `--timeout` | | `30` | Request timeout in seconds |
+| `--token` | `FFT_SOVD_TOKEN` | `connection.token` setting | Bearer token sent with every request |
+| `--timeout` | | `connection.timeoutSecs` setting, else `30` | Request timeout in seconds |
 | `--json` | | off | Print JSON instead of tables |
+| `-v`, `--verbose` | | off | More output (for `flash`: requests, hashes, status changes, timings) |
+| `--log-file [PATH]` | `FFT_SOVD_LOG_FILE` | off | Append to the activity log (see below) |
+| `--no-config` | | off | Ignore the settings file |
 
 Options work before or after the command. No server at hand? Start the local
 test server with `server/start.sh` (see [server/README.md](server/README.md)).
@@ -83,7 +86,8 @@ Entities are written as `kind/id[/sub...]`, with kind `components`, `apps`,
 | `fft-sovd data read ENTITY ID [--schema]` | Current value of one data resource, as JSON |
 | `fft-sovd faults list ENTITY [--severity N] [--scope S] [--status key=value]` | Faults (DTCs) |
 | `fft-sovd faults get ENTITY CODE` | One fault with its environment data |
-| `fft-sovd flash PACKAGE -t TARGET --upload-to ENTITY [...]` | Upload, register, prepare and execute an update |
+| `fft-sovd flash PACKAGE -t TARGET [--upload-to ENTITY] [...]` | Upload, register, prepare and execute an update |
+| `fft-sovd config show\|get\|set\|reset\|path` | Settings shared with the desktop app |
 
 `fft-sovd --help` explains the workflow, entity paths and environment
 variables; `fft-sovd <command> --help` explains each command with examples.
@@ -111,11 +115,11 @@ fft-sovd flash fw.bin --target bcm --upload-to apps/update-example
 | Flash option | Default | |
 | --- | --- | --- |
 | `-t`, `--target` | required | Component the package is flashed to |
-| `--upload-to` | required | Entity whose `bulk-data` receives the file |
-| `--category` | `updates` | Bulk-data category to upload into |
+| `--upload-to` | `flash.uploadTo` setting (`apps/update-example`) | Entity whose `bulk-data` receives the file |
+| `--category` | `flash.category` setting (`updates`) | Bulk-data category to upload into |
 | `--updates-on` | vehicle level | Entity that holds the `updates` collection; on the OpenSOVD gateway `--mock` use the same app as `--upload-to` (e.g. `apps/ota_manager`) |
 | `--id` / `--name` | unique id from the file name / the id | Update id and display name |
-| `--automated` | off | One `automated` call instead of `prepare` + `execute` |
+| `--automated` / `--stepwise` | `flash.mode` setting (stepwise) | One `automated` call, or `prepare` + `execute` |
 | `--poll-ms` | `1000` | Status poll interval |
 | `--phase-timeout` | none | Give up on a phase after this many seconds |
 | `--no-version-check` | off | Skip reading the target's `sw.version` before and after |
@@ -137,6 +141,34 @@ events with a `detail` field, whose other fields repeat the last progress.
 `executing`, `completed`, `failed`, `cancelled`. Ctrl-C stops waiting; the
 server may still finish the update.
 
+### Settings (shared with the app)
+
+The desktop app's Settings (Cmd+, on macOS, Ctrl+, on Linux and Windows, or the
+gear button) and the CLI use one file, `settings.json`:
+
+| OS | File |
+| --- | --- |
+| macOS | `~/Library/Application Support/dev.fft.sovd-client/settings.json` |
+| Linux | `~/.config/dev.fft.sovd-client/settings.json` |
+| Windows | `%APPDATA%\dev.fft.sovd-client\settings.json` |
+
+`FFT_SOVD_CONFIG` points at another file. The CLI takes its defaults from it:
+`connection.url`, `connection.token`, `connection.timeoutSecs`, the `flash.*`
+values (upload entity, category, updates entity, mode, poll interval, phase
+timeout, version check) and `logging.*`. Flags and environment variables
+always win; `--no-config` ignores the file.
+
+```sh
+fft-sovd config show
+fft-sovd config set connection.url http://10.0.0.5:7690/sovd
+fft-sovd config set flash.mode automated      # --stepwise overrides it per run
+fft-sovd config get flash.uploadTo
+fft-sovd config reset
+```
+
+With these defaults a flash needs only the package and the target:
+`fft-sovd flash fw.bin -t bcm`.
+
 ### Activity log (profiling)
 
 The desktop app writes everything it does to a plain text log: every
@@ -155,7 +187,8 @@ stage and the upload throughput:
 | Windows | `%LOCALAPPDATA%\dev.fft.sovd-client\logs\fft-sovd-client.log` |
 
 The flash panel shows the file and opens its folder. The CLI logs the same way
-with `--log-file` (into the app's file) or `--log-file PATH`; lines are marked
+with `--log-file` (into the app's file), `--log-file PATH`, or on every run
+with the setting `logging.cli`; lines are marked
 `app` or `cli`. Past 5 MB the file moves to `fft-sovd-client.log.1`.
 
 ### Exit codes and output

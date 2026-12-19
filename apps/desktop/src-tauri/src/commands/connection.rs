@@ -16,8 +16,14 @@ pub struct ConnectionInfo {
     pub capabilities: serde_json::Value,
 }
 
-fn builder(timeout_secs: u64) -> SovdClientBuilder {
-    SovdClient::builder().timeout(Duration::from_secs(timeout_secs))
+/// Client settings from the app settings: timeout and bearer token.
+fn builder(state: &AppState) -> SovdClientBuilder {
+    let c = state.settings().connection;
+    let b = SovdClient::builder().timeout(Duration::from_secs(c.timeout_secs.max(1)));
+    match c.token.filter(|t| !t.is_empty()) {
+        Some(t) => b.bearer_token(t),
+        None => b,
+    }
 }
 
 /// Connects like the CLI does: `url` is the server root (e.g. `.../sovd`) and
@@ -28,11 +34,18 @@ pub async fn connect(
     state: State<'_, AppState>,
     base_url: String,
 ) -> CommandResult<ConnectionInfo> {
+    let target = base_url.trim().to_owned();
+    state
+        .track("connect", &target, connect_inner(&state, base_url))
+        .await
+}
+
+async fn connect_inner(state: &AppState, base_url: String) -> CommandResult<ConnectionInfo> {
     let url = base_url.trim().trim_end_matches('/').to_owned();
-    let client = match SovdClient::discover(&url, builder(10)).await {
+    let client = match SovdClient::discover(&url, builder(state)).await {
         Ok(c) => c,
         Err(discover_err) => {
-            let direct = builder(10).base_url(url.clone()).build()?;
+            let direct = builder(state).base_url(url.clone()).build()?;
             // Keep the discovery error if the direct URL does not work either:
             // it is usually the more telling one.
             if direct.version_info().await.is_err() {
@@ -49,6 +62,13 @@ pub async fn connect(
         capabilities: serde_json::to_value(caps).unwrap_or_default(),
     };
     state.set_client(Some(client)).await;
+    let mut settings = state.settings();
+    if settings.connection.remember_last_url && settings.connection.url != url {
+        settings.connection.url.clone_from(&url);
+        // Not remembering the URL is no reason to fail the connection.
+        let _ = settings.save();
+        state.set_settings(settings);
+    }
     Ok(result)
 }
 
