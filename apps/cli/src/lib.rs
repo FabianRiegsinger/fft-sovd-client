@@ -18,6 +18,7 @@ use serde::Serialize;
 use sovd_client::models::DataCategory;
 use sovd_client::{DataQuery, EntityKind, EntityRef, FaultQuery, SovdClient};
 
+mod batch;
 mod bulk;
 mod config;
 mod diff;
@@ -259,6 +260,32 @@ attach an ECU's state to a report, or to compare before and after flashing.",
         #[arg(long, short = 'o')]
         output: Option<PathBuf>,
     },
+    /// Flash several packages in one run, from a plan file.
+    #[command(
+        long_about = "Flash several packages one after the other, as a JSON plan file \
+describes. Each step runs like `fft-sovd flash` (upload, register, prepare, execute) and \
+reads the target's sw.version before and after; with expectVersion the step fails \
+unless the ECU then reports that version. After a failed step the rest are skipped, \
+unless the plan sets \"continueOnError\" or you pass --continue-on-error. Package \
+paths are relative to the plan file; uploadTo, updatesOn, category, mode, pollMs and \
+phaseTimeoutSecs can be set per step, in \"defaults\", or come from the settings \
+(and --server). --dry-run checks the plan and packages and prints what would run. \
+With --json every event is one JSON line. Exit code 1 unless every step completed. \
+The desktop app's Batch card runs the same plans.
+
+Plan:
+  {
+    \"name\": \"Body ECUs to 4.3\",
+    \"continueOnError\": false,
+    \"defaults\": { \"uploadTo\": \"apps/update-example\", \"mode\": \"stepwise\" },
+    \"steps\": [
+      { \"package\": \"bcm-4.3.0.bin\", \"target\": \"bcm\", \"expectVersion\": \"4.3.0\" },
+      { \"package\": \"tcu-2.1.0.bin\", \"target\": \"tcu\" }
+    ]
+  }",
+        after_help = "Examples:\n  fft-sovd batch release-4.3.json --dry-run\n  fft-sovd batch release-4.3.json\n  fft-sovd --server bench batch release-4.3.json --continue-on-error --log-file"
+    )]
+    Batch(BatchArgs),
     /// Compare two snapshots, or a saved snapshot with the entity now.
     #[command(
         long_about = "Show what changed between two snapshots (from `fft-sovd snapshot` or the \
@@ -558,6 +585,21 @@ pub enum UpdatesCmd {
         #[arg(long)]
         on: Option<EntityArg>,
     },
+}
+
+#[derive(Debug, Args)]
+pub struct BatchArgs {
+    /// The plan file (JSON).
+    pub plan: PathBuf,
+    /// Check the plan and packages and print the steps; flash nothing.
+    #[arg(long)]
+    pub dry_run: bool,
+    /// Run the remaining steps after one fails.
+    #[arg(long)]
+    pub continue_on_error: bool,
+    /// Do not read sw.version before and after each step (expectVersion is then not checked).
+    #[arg(long)]
+    pub no_version_check: bool,
 }
 
 #[derive(Debug, Args)]
@@ -891,6 +933,9 @@ pub async fn run(cli: &Cli, out: &mut impl Write) -> Result<(), CliError> {
         Command::Servers(cmd) => return config::servers(cmd, cli.json, out),
         Command::Log(cmd) => return log::run(cli, cmd, out).await,
         Command::Completions { shell } => return docs::completions(*shell, out),
+        Command::Batch(args) if args.dry_run => {
+            return batch::dry_run(args, &cli.settings()?, cli.json, out);
+        }
         Command::Diff(args) if args.after.is_some() => {
             return diff::run(None, args, cli.json, out).await;
         }
@@ -1004,6 +1049,7 @@ impl Command {
             Self::Completions { .. } => ("completions", String::new()),
             Self::Man { .. } => ("man", String::new()),
             Self::Diff(d) => ("diff", d.before.display().to_string()),
+            Self::Batch(b) => ("batch", b.plan.display().to_string()),
             Self::Snapshot { entity, .. } => ("snapshot", path(&entity.0)),
             Self::Operations(o) => match o {
                 OperationsCmd::List { entity } => ("operations list", path(&entity.0)),
@@ -1142,6 +1188,9 @@ async fn run_command(
         Command::Faults(cmd) => run_faults(&client, cmd, json, out).await?,
         Command::Flash(args) => {
             flash::run(&client, args, settings, json, cli.verbose, log, out).await?;
+        }
+        Command::Batch(args) => {
+            batch::run(&client, args, settings, json, cli.verbose, log, out).await?;
         }
         Command::Config(cmd) => config::run(cmd, json, out)?,
         Command::Servers(cmd) => config::servers(cmd, json, out)?,

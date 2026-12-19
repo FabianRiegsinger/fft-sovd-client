@@ -578,3 +578,62 @@ async fn diff_compares_two_snapshot_files() {
     assert_eq!(v["faults"][0]["change"], "removed");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[tokio::test]
+async fn batch_dry_run_resolves_the_plan_without_a_server() {
+    let dir = std::env::temp_dir().join(format!("fft-sovd-batch-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("bcm.bin"), b"x").unwrap();
+    std::fs::write(dir.join("tcu.bin"), b"y").unwrap();
+    let plan = dir.join("plan.json");
+    std::fs::write(
+        &plan,
+        json!({
+            "name": "line 3",
+            "defaults": { "uploadTo": "apps/ota", "mode": "automated" },
+            "steps": [
+                { "package": "bcm.bin", "target": "bcm", "expectVersion": "2.0" },
+                { "package": "tcu.bin", "target": "tcu", "uploadTo": "components/tcu" }
+            ]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let run_batch = |extra: &[&str]| {
+        let mut argv = vec![
+            "fft-sovd".to_owned(),
+            "--no-config".to_owned(),
+            "batch".to_owned(),
+            plan.display().to_string(),
+            "--dry-run".to_owned(),
+        ];
+        argv.extend(extra.iter().map(|s| (*s).to_owned()));
+        let cli = Cli::try_parse_from(argv).unwrap();
+        async move {
+            let mut out = Vec::new();
+            run(&cli, &mut out)
+                .await
+                .map(|()| String::from_utf8(out).unwrap())
+        }
+    };
+    let table = run_batch(&[]).await.unwrap();
+    assert!(table.starts_with("line 3\n"), "{table}");
+    assert!(
+        table.contains("bcm.bin  apps/ota        vehicle     automated  2.0"),
+        "{table}"
+    );
+    assert!(table.contains("tcu.bin  components/tcu"), "{table}");
+    assert!(
+        table.ends_with("2 steps; stop after a failure.\n"),
+        "{table}"
+    );
+
+    let v: serde_json::Value =
+        serde_json::from_str(&run_batch(&["--json"]).await.unwrap()).unwrap();
+    assert_eq!(v.as_array().unwrap().len(), 2);
+    assert_eq!(v[1]["uploadTo"]["kind"], "component");
+
+    std::fs::remove_file(dir.join("tcu.bin")).unwrap();
+    let err = run_batch(&[]).await.unwrap_err().to_string();
+    assert!(err.contains("step 2") && err.contains("not found"), "{err}");
+}

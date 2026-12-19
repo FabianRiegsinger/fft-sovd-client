@@ -119,6 +119,7 @@ Entities are written as `kind/id[/sub...]`, with kind `components`, `apps`,
 | `fft-sovd operations run ENTITY ID [--param k=v]... [--params JSON] [--no-wait]` | Run one and wait for its result (Ctrl-C stops it); exit code 1 when it fails |
 | `fft-sovd operations status|stop ENTITY ID EXEC` | Follow or stop an asynchronous run |
 | `fft-sovd flash PACKAGE -t TARGET [--upload-to ENTITY] [...]` | Upload, register, prepare and execute an update |
+| `fft-sovd batch PLAN.json [--dry-run] [--continue-on-error] [--no-version-check]` | Flash several ECUs in one run from a plan file (see [Batch flashing](#batch-flashing)) |
 | `fft-sovd snapshot COMPONENT [-o FILE\|DIR]` | Everything about one entity (offers, software version, all data values, faults) as one JSON document; the app's Export button writes the same |
 | `fft-sovd diff BEFORE [AFTER] [--entity ENTITY] [--exit-code]` | What changed between two snapshots, or since BEFORE (read the entity now): software version, data values, faults, offers. The app's Compare button does the same |
 | `fft-sovd bulk-data list\|download\|upload\|delete [--on ENTITY]` | Files an entity stores (uploaded packages, logs) by category; `delete CATEGORY --all` cleans up old uploads. The app's Files section does the same |
@@ -180,6 +181,42 @@ events with a `detail` field, whose other fields repeat the last progress.
 `stage` is one of `hashing`, `uploading`, `registering`, `preparing`,
 `executing`, `completed`, `failed`, `cancelled`. Ctrl-C stops waiting; the
 server may still finish the update.
+
+### Batch flashing
+
+A plan file flashes several ECUs one after the other. Package paths are
+relative to the plan file; every option can be set per step, under `defaults`,
+or left to the settings (`flash.*`):
+
+```json
+{
+  "name": "Line 3 end-of-line",
+  "continueOnError": false,
+  "defaults": { "uploadTo": "apps/update-example", "mode": "automated" },
+  "steps": [
+    { "package": "bcm-2.0.bin", "target": "bcm", "expectVersion": "2.0" },
+    { "package": "tcu-1.1.bin", "target": "tcu", "pollMs": 250, "phaseTimeoutSecs": 300 }
+  ]
+}
+```
+
+Step and default keys: `uploadTo`, `category`, `updatesOn`, `mode`
+(`automated` or `stepwise`), `pollMs`, `phaseTimeoutSecs`; steps also take
+`expectVersion` (checked against `sw.version` after flashing unless
+`--no-version-check`).
+
+```sh
+fft-sovd batch plan.json --dry-run   # check files and show what would run
+fft-sovd batch plan.json             # flash; stops at the first failure
+fft-sovd batch plan.json --continue-on-error --json > run.ndjson
+```
+
+After a failure the remaining steps are reported as `skipped` unless
+`continueOnError` is set. With `--json` every event is one line with a `kind`:
+`stepStarted`, `progress` (the flash event above), `stepFinished` (status
+`completed`, `failed`, `cancelled` or `skipped`, with `before`/`after`
+versions) and `finished` (the whole report). Exit code 1 when any step did not
+complete. Each step is written to the activity log.
 
 ### Settings (shared with the app)
 

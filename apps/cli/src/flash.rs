@@ -154,15 +154,27 @@ pub async fn run(
 
 /// Remembers what was printed last, so a line appears only on change.
 #[derive(Default)]
-struct Printer {
-    verbose: bool,
+pub(crate) struct Printer {
+    pub(crate) verbose: bool,
     stage: Option<FlashStage>,
     message: Option<String>,
     decile: Option<u8>,
 }
 
 impl Printer {
-    fn print(&mut self, out: &mut impl Write, json: bool, e: &FlashEvent) -> Result<(), CliError> {
+    pub(crate) fn new(verbose: bool) -> Self {
+        Self {
+            verbose,
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn print(
+        &mut self,
+        out: &mut impl Write,
+        json: bool,
+        e: &FlashEvent,
+    ) -> Result<(), CliError> {
         if json {
             serde_json::to_writer(&mut *out, e)?;
             writeln!(out)?;
