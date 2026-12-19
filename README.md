@@ -295,7 +295,7 @@ cargo install cargo-deb && cargo deb -p fft-sovd-cli --target x86_64-unknown-lin
 
 CI (`.github/workflows/ci.yml`) builds the Linux packages on Ubuntu 22.04, so
 they use glibc 2.35 and install on 22.04, 24.04 and later, and builds universal
-(Apple silicon + Intel), unsigned macOS bundles on `macos-14`. Each run uploads
+(Apple silicon + Intel), unsigned macOS bundles on `macos-latest`. Each run uploads
 the CLI tarballs and `.deb`, the desktop `.deb`, AppImage, `.dmg` and zipped
 `.app` as workflow artifacts.
 

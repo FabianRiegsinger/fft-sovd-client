@@ -114,7 +114,7 @@ jobs:
   cli-macos:
     name: CLI macOS (universal binary)
     needs: check
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -140,7 +140,7 @@ jobs:
   desktop-macos:
     name: Desktop macOS (.app + .dmg)
     needs: check
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
