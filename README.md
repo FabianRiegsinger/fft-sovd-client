@@ -77,13 +77,15 @@ Entities are written as `kind/id[/sub...]`, with kind `components`, `apps`,
 | `fft-sovd list components\|apps\|areas [--tag T]` | List entities of one kind |
 | `fft-sovd entity ENTITY` | What one entity offers (data, faults, updates, ...) |
 | `fft-sovd children ENTITY [subcomponents\|hosts\|contains]` | Direct children of an entity |
+| `fft-sovd sw-version COMPONENT` | Installed software version (`sw.version`), e.g. `fft-sovd sw-version bcm` |
 | `fft-sovd data list ENTITY [--category C] [--group G] [--tag T]` | Data resources (categories: `identData`, `currentData`, `storedData`, `sysInfo`, `x-...`) |
 | `fft-sovd data read ENTITY ID [--schema]` | Current value of one data resource, as JSON |
 | `fft-sovd faults list ENTITY [--severity N] [--scope S] [--status key=value]` | Faults (DTCs) |
 | `fft-sovd faults get ENTITY CODE` | One fault with its environment data |
 | `fft-sovd flash PACKAGE -t TARGET --upload-to ENTITY [...]` | Upload, register, prepare and execute an update |
 
-`fft-sovd --help` and `fft-sovd <command> --help` list every option.
+`fft-sovd --help` explains the workflow, entity paths and environment
+variables; `fft-sovd <command> --help` explains each command with examples.
 
 ### Examples
 
@@ -115,6 +117,10 @@ fft-sovd flash fw.bin --target bcm --upload-to apps/update-example
 | `--automated` | off | One `automated` call instead of `prepare` + `execute` |
 | `--poll-ms` | `1000` | Status poll interval |
 | `--phase-timeout` | none | Give up on a phase after this many seconds |
+| `--no-version-check` | off | Skip reading the target's `sw.version` before and after |
+
+Without `--json`, the target's software version is printed before and after
+flashing, as the desktop app shows it.
 
 Progress is printed as one line per stage change or 10 % step; with `--json`
 every progress event is one JSON object per line:

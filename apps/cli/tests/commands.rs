@@ -115,3 +115,22 @@ async fn server_errors_surface_as_errors() {
     let err = run(&cli, &mut Vec::new()).await.unwrap_err();
     assert!(err.to_string().contains("no such entity"), "{err}");
 }
+
+#[tokio::test]
+async fn sw_version_reads_the_component_version() {
+    let s = server().await;
+    Mock::given(method("GET"))
+        .and(path("/sovd/v1/components/bcm/data/sw.version"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "id": "sw.version", "data": { "value": "2.4.1" } })),
+        )
+        .mount(&s)
+        .await;
+    assert_eq!(fft_sovd(&s, &["sw-version", "bcm"]).await, "2.4.1\n");
+    let out = fft_sovd(&s, &["sw-version", "components/bcm", "--json"]).await;
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v["swVersion"], "2.4.1");
+    // No sw.version resource: "unknown", not an error.
+    assert_eq!(fft_sovd(&s, &["sw-version", "tcu"]).await, "unknown\n");
+}

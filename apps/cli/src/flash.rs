@@ -4,8 +4,10 @@
 use std::io::Write;
 use std::sync::Arc;
 
-use sovd_client::flash::{run_flash, FlashEvent, FlashMode, FlashPlan, FlashStage};
-use sovd_client::SovdClient;
+use sovd_client::flash::{
+    run_flash, software_version, FlashEvent, FlashMode, FlashPlan, FlashStage,
+};
+use sovd_client::{EntityRef, SovdClient};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
@@ -41,6 +43,22 @@ pub async fn run(
     out: &mut impl Write,
 ) -> Result<(), CliError> {
     let plan = args.plan();
+    let target = EntityRef::component(&args.target);
+    let check_version = !args.no_version_check && !json;
+    let before = if check_version {
+        // A version we cannot read must not stop the flash.
+        software_version(client, &target).await.ok().flatten()
+    } else {
+        None
+    };
+    if check_version {
+        writeln!(
+            out,
+            "{} software before: {}",
+            args.target,
+            before.as_deref().unwrap_or("unknown")
+        )?;
+    }
     let cancel = CancellationToken::new();
     let on_ctrl_c = cancel.clone();
     let ctrl_c = tokio::spawn(async move {
@@ -69,6 +87,24 @@ pub async fn run(
     let id = result?;
     if !json {
         writeln!(out, "Update {id} flashed to {}", args.target)?;
+    }
+    if check_version {
+        let after = software_version(client, &target).await.ok().flatten();
+        let after_text = after.as_deref().unwrap_or("unknown");
+        if after == before {
+            writeln!(
+                out,
+                "{} software after:  {after_text} (unchanged)",
+                args.target
+            )?;
+        } else {
+            writeln!(
+                out,
+                "{} software after:  {after_text} (was {})",
+                args.target,
+                before.as_deref().unwrap_or("unknown")
+            )?;
+        }
     }
     Ok(())
 }
