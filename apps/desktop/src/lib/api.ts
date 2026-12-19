@@ -41,6 +41,20 @@ export interface DataEntry extends DataMeta {
   error?: string;
 }
 
+/** One activity log line (`fft-sovd log show --json`). */
+export interface ActivityEntry {
+  time: string;
+  source: string;
+  category: string;
+  text: string;
+}
+
+export interface ActivityView {
+  path: string | null;
+  enabled: boolean;
+  entries: ActivityEntry[];
+}
+
 export interface OperationSummary {
   id: string;
   name: string;
@@ -177,6 +191,9 @@ export const api = {
   logFilePath: () => invoke<string | null>("log_file_path"),
   /** Shows the activity log in Finder / the file manager. */
   revealLogFile: () => invoke<void>("reveal_log_file"),
+  /** `fft-sovd log show -n MAX [--source ..] [--category ..] [--grep ..]` */
+  readActivity: (q: { max: number; sources: string[]; categories: string[]; contains: string | null }) =>
+    invoke<ActivityView>("read_activity", q),
   softwareVersion: (component: string) =>
     invoke<string | null>("component_software_version", { component }),
 };

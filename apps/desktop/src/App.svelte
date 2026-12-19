@@ -8,6 +8,7 @@
   import Flash from "./views/Flash.svelte";
   import SettingsSheet from "./views/Settings.svelte";
   import Updates from "./views/Updates.svelte";
+  import Activity from "./views/Activity.svelte";
   import { listen } from "@tauri-apps/api/event";
   import { onMount } from "svelte";
   import { loadSettings, parseEntity, prefs } from "./lib/settings.svelte";
@@ -28,16 +29,27 @@
     };
   });
 
+  // Activity drawer along the bottom; remembered across launches.
+  let activityOpen = $state(localStorage.getItem("activityOpen") === "1");
+  function toggleActivity() {
+    activityOpen = !activityOpen;
+    localStorage.setItem("activityOpen", activityOpen ? "1" : "0");
+  }
+
   function openSettings() {
     if (!prefs.value) loadSettings().catch(() => {});
     prefs.open = true;
   }
 
   // Ctrl+, on Linux and Windows; Cmd+, also works here if the menu misses it.
+  // Cmd/Ctrl+L toggles the activity log.
   function onKey(e: KeyboardEvent) {
     if ((e.metaKey || e.ctrlKey) && e.key === ",") {
       e.preventDefault();
       openSettings();
+    } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === "l") {
+      e.preventDefault();
+      toggleActivity();
     }
   }
   const faultTotal = $derived(vehicle.components.reduce((n, c) => n + (c.faults ?? 0), 0));
@@ -94,7 +106,7 @@
 
 <svelte:window onkeydown={onKey} />
 
-<div class="shell" class:offline={!connected}>
+<div class="shell" class:offline={!connected} class:with-activity={activityOpen}>
   <header class="topbar glass">
     <div class="brand">
       <span class="logo" aria-hidden="true">
@@ -140,6 +152,16 @@
     {:else}
       <div class="server"><span class="dot"></span><span class="muted">Not connected</span></div>
     {/if}
+    <button
+      class="gear"
+      class:active={activityOpen}
+      onclick={toggleActivity}
+      title="Activity log ({navigator.platform.startsWith('Mac') ? '⌘' : 'Ctrl+'}L)"
+      aria-label="Activity log"
+      aria-pressed={activityOpen}
+    >
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3 8 4-16 3 8h4" /></svg>
+    </button>
     <button class="gear" onclick={openSettings} title="Settings ({navigator.platform.startsWith('Mac') ? '⌘' : 'Ctrl+'},)" aria-label="Settings">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" /></svg>
     </button>
@@ -179,6 +201,9 @@
       </form>
     </section>
   {/if}
+  {#if activityOpen}
+    <div class="drawer"><Activity onclose={toggleActivity} /></div>
+  {/if}
 </div>
 
 {#if prefs.open}<SettingsSheet />{/if}
@@ -193,6 +218,9 @@
     padding: 12px;
   }
   .shell.offline { grid-template-columns: 1fr; }
+  .shell.with-activity { grid-template-rows: auto minmax(0, 1fr) minmax(150px, 30%); }
+  .drawer { grid-column: 1 / -1; min-height: 0; }
+  .gear.active { color: var(--accent); background: var(--accent-soft); }
 
   .topbar {
     grid-column: 1 / -1;
@@ -241,6 +269,7 @@
     .shell { grid-template-columns: minmax(220px, 250px) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; }
     .flash { grid-column: 2; }
     .shell { overflow: auto; }
+    .shell.with-activity { grid-template-rows: auto minmax(0, 1fr) auto 260px; }
   }
   .stat-value.bad { color: var(--danger); }
   .stat-value .of { margin-left: 4px; font-weight: 500; font-size: 12px; color: var(--text-muted); }

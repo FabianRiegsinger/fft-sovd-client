@@ -98,3 +98,48 @@ pub async fn reveal_log_file(state: State<'_, AppState>) -> CommandResult<()> {
     tauri_plugin_opener::reveal_item_in_dir(log.path())
         .map_err(|e| crate::error::CommandError::Sovd(e.to_string()))
 }
+
+#[derive(Serialize)]
+pub struct ActivityView {
+    /// The log file, even when logging is off (older entries may be there).
+    pub path: Option<String>,
+    /// Whether the app is writing the log right now.
+    pub enabled: bool,
+    pub entries: Vec<fft_core::log_reader::LogEntry>,
+}
+
+/// The last `max` activity log entries matching the filter, oldest first
+/// (`fft-sovd log show -n MAX [--source ..] [--category ..] [--grep ..]`).
+#[tauri::command]
+pub async fn read_activity(
+    state: State<'_, AppState>,
+    max: usize,
+    sources: Vec<String>,
+    categories: Vec<String>,
+    contains: Option<String>,
+) -> CommandResult<ActivityView> {
+    let path = state.settings().logging.file();
+    let enabled = state.log().is_enabled();
+    let filter = fft_core::log_reader::LogFilter {
+        sources,
+        categories,
+        contains: contains.filter(|c| !c.trim().is_empty()),
+    };
+    let entries = match &path {
+        Some(p) => {
+            let p = p.clone();
+            tokio::task::spawn_blocking(move || {
+                fft_core::log_reader::tail(&p, max.clamp(1, 2000), &filter)
+            })
+            .await
+            .map_err(|e| crate::error::CommandError::Sovd(e.to_string()))?
+            .map_err(|e| crate::error::CommandError::Sovd(format!("cannot read the log: {e}")))?
+        }
+        None => Vec::new(),
+    };
+    Ok(ActivityView {
+        path: path.map(|p| p.display().to_string()),
+        enabled,
+        entries,
+    })
+}

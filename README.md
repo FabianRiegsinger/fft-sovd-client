@@ -99,6 +99,7 @@ Entities are written as `kind/id[/sub...]`, with kind `components`, `apps`,
 | `fft-sovd snapshot COMPONENT [-o FILE\|DIR]` | Everything about one entity (offers, software version, all data values, faults) as one JSON document; the app's Export button writes the same |
 | `fft-sovd updates list\|show ID\|delete ID...\|prune [--on ENTITY]` | Updates registered on the server; `prune` deletes completed and failed ones |
 | `fft-sovd config show\|get\|set\|reset\|path` | Settings shared with the desktop app |
+| `fft-sovd log show [-n N] [--category K] [--source app\|cli] [--grep TEXT] [--follow]` | Read the activity log the app and the CLI write; `log path` prints where it is |
 
 `fft-sovd --help` explains the workflow, entity paths and environment
 variables; `fft-sovd <command> --help` explains each command with examples.
@@ -203,6 +204,18 @@ The flash panel shows the file and opens its folder. The CLI logs the same way
 with `--log-file` (into the app's file), `--log-file PATH`, or on every run
 with the setting `logging.cli`; lines are marked
 `app` or `cli`. Past 5 MB the file moves to `fft-sovd-client.log.1`.
+
+Read it back in the app with the Activity drawer (pulse button in the top bar,
+Cmd+L on macOS, Ctrl+L elsewhere), which refreshes every 2 seconds and filters
+by kind, writer and text, or from a terminal:
+
+```sh
+fft-sovd log show -n 100                  # last 100 entries
+fft-sovd log show --category profile      # one line per flash run with stage timings
+fft-sovd log show --source cli --grep bcm
+fft-sovd log show --follow                # watch a flash the app is running
+fft-sovd log show --json | jq -r 'select(.category=="profile") | .text'
+```
 
 ### Exit codes and output
 

@@ -20,6 +20,7 @@ use sovd_client::{DataQuery, EntityKind, EntityRef, FaultQuery, SovdClient};
 
 mod config;
 mod flash;
+mod log;
 mod operations;
 mod overview;
 mod table;
@@ -60,7 +61,8 @@ Environment:
 
 Log file: --log-file without a path appends to the desktop app's activity log
 (macOS ~/Library/Logs/dev.fft.sovd-client/fft-sovd-client.log, Linux
-~/.local/share/dev.fft.sovd-client/logs/fft-sovd-client.log).
+~/.local/share/dev.fft.sovd-client/logs/fft-sovd-client.log). Read it with
+`fft-sovd log show` (add --follow to watch a flash the app is running).
 
 Exit status: 0 on success, 1 on any error (the message goes to stderr as \"error: ...\").
 With --json, stdout carries only JSON, so the output can be piped into jq.
@@ -312,6 +314,62 @@ fft-sovd flash fw.bin -t ecu --upload-to apps/ota_manager --updates-on apps/ota_
 fft-sovd flash fw.bin -t bcm --upload-to apps/update-example --json | jq -c .stage"
     )]
     Flash(FlashArgs),
+    /// Read the activity log that profiles flashing and usage.
+    #[command(subcommand)]
+    #[command(
+        long_about = "Read the activity log: one line per connection, command and request, \
+every flash step with its verbose details, and a profile of each flash run (how long \
+each stage took). The desktop app and the CLI write the same file, marked app or cli, \
+so this shows both; it is what the app's Activity panel shows. The file is --log-file \
+PATH if given, else logging.path from the settings, else the default location. The \
+CLI only writes it with --log-file or the logging.cli setting.",
+        after_help = "Examples:\n  fft-sovd log path\n  fft-sovd log show -n 100\n  fft-sovd log show --category profile\n  fft-sovd log show --source cli --grep bcm\n  fft-sovd log show --follow\n  fft-sovd log show --json | jq -r 'select(.category==\"profile\") | .text'"
+    )]
+    Log(LogCmd),
+}
+
+#[derive(Debug, Subcommand)]
+pub enum LogCmd {
+    /// Print where the log file is.
+    Path,
+    /// Print the last log entries, optionally filtered, and keep following.
+    #[command(visible_alias = "tail")]
+    Show(LogShow),
+}
+
+#[derive(Debug, Args)]
+pub struct LogShow {
+    /// How many entries to print (after filtering).
+    #[arg(long, short = 'n', default_value_t = 50)]
+    pub lines: usize,
+    /// Only entries written by the app or by the CLI (repeatable).
+    #[arg(long, value_enum)]
+    pub source: Vec<LogSource>,
+    /// Only these kinds of entries (repeatable): usage = commands and
+    /// connections, flash = flash steps, detail = verbose flash lines,
+    /// profile = time per stage of each flash run.
+    #[arg(long, short = 'c', value_enum)]
+    pub category: Vec<LogCategory>,
+    /// Only entries whose text contains this (case-insensitive).
+    #[arg(long, short = 'g')]
+    pub grep: Option<String>,
+    /// Keep printing new entries as they are written, until Ctrl-C.
+    #[arg(long, short = 'f')]
+    pub follow: bool,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum LogSource {
+    App,
+    Cli,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum LogCategory {
+    Usage,
+    Flash,
+    Detail,
+    Profile,
 }
 
 #[derive(Debug, Args)]
@@ -658,15 +716,21 @@ pub async fn connect(
 /// # Errors
 /// Server, transport or output errors.
 pub async fn run(cli: &Cli, out: &mut impl Write) -> Result<(), CliError> {
-    if let Command::Config(cmd) = &cli.command {
-        return config::run(cmd, cli.json, out);
+    match &cli.command {
+        Command::Config(cmd) => return config::run(cmd, cli.json, out),
+        Command::Log(cmd) => return log::run(cli, cmd, out).await,
+        _ => {}
     }
     let settings = cli.settings();
     let log = cli.activity_log(&settings);
     let (action, target) = cli.command.describe();
     log.log(
         "usage",
-        &format!("{action} {target} on {}", cli.conn.resolve(&settings).url),
+        &format!(
+            "{action}{}{target} on {}",
+            if target.is_empty() { "" } else { " " },
+            cli.conn.resolve(&settings).url
+        ),
     );
     let started = Instant::now();
     let result = run_command(cli, &settings, &log, out).await;
@@ -751,6 +815,7 @@ impl Command {
             ),
             Self::Flash(f) => ("flash", format!("{} -> {}", f.package.display(), f.target)),
             Self::Config(_) => ("config", String::new()),
+            Self::Log(_) => ("log", String::new()),
             Self::Snapshot { entity, .. } => ("snapshot", path(&entity.0)),
             Self::Operations(o) => match o {
                 OperationsCmd::List { entity } => ("operations list", path(&entity.0)),
@@ -871,6 +936,7 @@ async fn run_command(
             flash::run(&client, args, settings, json, cli.verbose, log, out).await?;
         }
         Command::Config(cmd) => config::run(cmd, json, out)?,
+        Command::Log(cmd) => log::run(cli, cmd, out).await?,
         Command::Snapshot { entity, output } => {
             run_snapshot(&client, &entity.0, output.as_deref(), json, out).await?;
         }

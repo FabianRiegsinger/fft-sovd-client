@@ -401,3 +401,52 @@ async fn updates_list_and_prune() {
     let pruned = fft_sovd(&s, &["--no-config", "updates", "prune"]).await;
     assert_eq!(pruned, "Deleted 1 finished update, 1 left\n");
 }
+
+#[tokio::test]
+async fn log_show_reads_back_what_a_run_wrote() {
+    let s = server().await;
+    Mock::given(method("GET"))
+        .and(path("/sovd/v1/components"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "items": [] })))
+        .mount(&s)
+        .await;
+    let dir = std::env::temp_dir().join(format!("fft-sovd-log-{}", std::process::id()));
+    let file = dir.join("activity.log");
+    let file_arg = file.display().to_string();
+    fft_sovd(
+        &s,
+        &["--no-config", "--log-file", &file_arg, "list", "components"],
+    )
+    .await;
+
+    let read = |args: &[&str]| {
+        let mut argv = vec![
+            "fft-sovd",
+            "--no-config",
+            "--log-file",
+            file_arg.as_str(),
+            "log",
+        ];
+        argv.extend_from_slice(args);
+        let cli = Cli::try_parse_from(argv).unwrap();
+        async move {
+            let mut out = Vec::new();
+            run(&cli, &mut out).await.unwrap();
+            String::from_utf8(out).unwrap()
+        }
+    };
+    assert_eq!(read(&["path"]).await.trim(), file_arg);
+    let table = read(&["show"]).await;
+    assert!(
+        table.contains("cli usage   list components -> ok"),
+        "{table}"
+    );
+    let json = read(&["show", "-n", "1", "--json"]).await;
+    let v: serde_json::Value = serde_json::from_str(json.trim()).unwrap();
+    assert_eq!(v["source"], "cli");
+    assert_eq!(v["category"], "usage");
+    assert!(read(&["show", "--category", "profile"])
+        .await
+        .starts_with("No matching log entries"));
+    let _ = std::fs::remove_dir_all(dir);
+}

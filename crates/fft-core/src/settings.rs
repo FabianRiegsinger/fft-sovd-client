@@ -114,6 +114,19 @@ pub struct LoggingSettings {
     pub cli: bool,
 }
 
+impl LoggingSettings {
+    /// The log file: `path`, else the default location.
+    #[must_use]
+    pub fn file(&self) -> Option<std::path::PathBuf> {
+        let p = self.path.trim();
+        if p.is_empty() {
+            crate::paths::default_log_file()
+        } else {
+            Some(p.into())
+        }
+    }
+}
+
 impl Default for LoggingSettings {
     fn default() -> Self {
         Self {
