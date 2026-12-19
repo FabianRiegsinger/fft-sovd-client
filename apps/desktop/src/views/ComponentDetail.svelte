@@ -109,21 +109,36 @@
     }
   }
 
-  async function readValues(ent: EntityRef) {
-    const results = await Promise.all(
-      data.map(async (d) => {
-        try {
-          const v = await api.readData(ent, d.id);
-          return [d.id, { text: valueText(v.data) }] as const;
-        } catch (e) {
-          return [d.id, { text: "", error: errorText(e) }] as const;
-        }
-      }),
-    );
+  // One call reads every value (`fft-sovd data values`).
+  async function readValues(ent: EntityRef, isLive = false) {
+    let rows;
+    try {
+      rows = await api.readValues(ent, isLive);
+    } catch (e) {
+      if (current(ent) && !isLive) error = errorText(e);
+      return;
+    }
     if (!current(ent)) return;
-    values = Object.fromEntries(results);
+    if (!isLive) data = rows.map(({ value: _v, error: _e, ...meta }) => meta);
+    values = Object.fromEntries(rows.map((r) => [r.id, r.error ? { text: "", error: r.error } : { text: valueText(r.value) }]));
     readAt = new Date().toLocaleTimeString();
   }
+
+  // Live: re-read every value every LIVE_MS (`fft-sovd data values --watch`).
+  const LIVE_MS = 2000;
+  let live = $state(false);
+  $effect(() => {
+    const ref = selectedRef();
+    if (!live || !ref || !hasData) return;
+    let busy = false;
+    const timer = setInterval(async () => {
+      if (busy) return;
+      busy = true;
+      await readValues(ref, true);
+      busy = false;
+    }, LIVE_MS);
+    return () => clearInterval(timer);
+  });
 
   let exported = $state<string | null>(null);
   async function exportSnapshot() {
@@ -220,6 +235,9 @@
         <span class="muted small">
           {readAt ? `read at ${readAt}` : ""}
           {#if data.length}
+            <label class="live" title="Re-read every value every 2 s (fft-sovd data values --watch)">
+              <input type="checkbox" bind:checked={live} /> Live
+            </label>
             <button class="mini" onclick={() => { const r = selectedRef(); if (r) readValues(r); }}>{readAt ? "Read again" : "Read values"}</button>
           {/if}
         </span>
@@ -314,6 +332,8 @@
   .rel .rt { font-size: 10.5px; color: var(--accent); }
   .section-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }
   .small { font-size: 12.5px; margin: 0; }
+  .live { display: inline-flex; align-items: center; gap: 4px; margin-left: 8px; font-size: 11.5px; cursor: pointer; }
+  .live input { width: 13px; height: 13px; margin: 0; accent-color: var(--accent); }
   .mini { height: 24px; padding: 0 10px; font-size: 11.5px; margin-left: 8px; }
   .ok { color: var(--ok); }
 

@@ -1,6 +1,7 @@
 //! Read-only browsing: entities, their data and faults. Each command matches
 //! an `fft-sovd` CLI command (noted per function).
 
+use fft_core::snapshot::DataEntry;
 use sovd_client::models::{DataMetadata, DataValue, Fault, FaultDetail};
 use sovd_client::{
     DataQuery, EntityCapabilities, EntityKind, EntityRef, EntityReference, FaultQuery,
@@ -84,6 +85,26 @@ pub async fn read_data(
             Ok(state.client().await?.read_data(&entity, &id).await?)
         })
         .await
+}
+
+/// `fft-sovd data values ENTITY [--watch]`: every value, read in parallel.
+/// `live` reads (the Live switch, every few seconds) are not written to the
+/// activity log, so it is not flooded.
+#[tauri::command]
+pub async fn read_values(
+    state: State<'_, AppState>,
+    entity: EntityRef,
+    live: bool,
+) -> CommandResult<Vec<DataEntry>> {
+    let read = async {
+        let client = state.client().await?;
+        Ok(fft_core::snapshot::read_values(&client, &entity, &DataQuery::default()).await?)
+    };
+    if live {
+        read.await
+    } else {
+        state.track("data values", &path(&entity), read).await
+    }
 }
 
 /// `fft-sovd faults list ENTITY`

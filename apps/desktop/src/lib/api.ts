@@ -35,6 +35,12 @@ export interface DataMeta {
   tags?: string[];
 }
 
+/** One row of `fft-sovd data values`: metadata plus the value or why it failed. */
+export interface DataEntry extends DataMeta {
+  value?: unknown;
+  error?: string;
+}
+
 export interface DataValue {
   id: string;
   data: unknown;
@@ -100,6 +106,8 @@ export const api = {
   listData: (entity: EntityRef) => invoke<DataMeta[]>("list_data", { entity }),
   /** `fft-sovd data read ENTITY ID` */
   readData: (entity: EntityRef, id: string) => invoke<DataValue>("read_data", { entity, id }),
+  /** `fft-sovd data values ENTITY`; `live` reads are kept out of the activity log. */
+  readValues: (entity: EntityRef, live = false) => invoke<DataEntry[]>("read_values", { entity, live }),
   /** `fft-sovd faults list ENTITY` */
   listFaults: (entity: EntityRef) => invoke<Fault[]>("list_faults", { entity }),
   /** `fft-sovd faults get ENTITY CODE` */
