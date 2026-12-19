@@ -4,6 +4,7 @@
 //! settings ([`settings`]).
 
 pub mod activity;
+pub mod batch;
 pub mod faults;
 pub mod log_reader;
 pub mod operations;
