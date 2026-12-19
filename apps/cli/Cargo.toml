@@ -20,6 +20,7 @@ fft-core = { path = "../../crates/fft-core" }
 clap = { version = "4", features = ["derive", "env"] }
 tokio = { workspace = true, features = ["signal", "time"] }
 tokio-util = "0.7"
+futures-util = "0.3"
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

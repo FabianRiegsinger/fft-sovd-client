@@ -40,6 +40,8 @@
       openSettings();
     }
   }
+  const faultTotal = $derived(vehicle.components.reduce((n, c) => n + (c.faults ?? 0), 0));
+  const faultyCount = $derived(vehicle.components.filter((c) => (c.faults ?? 0) > 0).length);
   let busy = $state(false);
   let error = $state<string | null>(null);
 
@@ -124,6 +126,10 @@
         <div class="stat">
           <div class="stat-label">Components</div>
           <div class="stat-value">{vehicle.loading ? "…" : vehicle.components.length}</div>
+        </div>
+        <div class="stat" title="Faults stored on all components (fft-sovd overview)">
+          <div class="stat-label">Faults</div>
+          <div class="stat-value" class:bad={faultTotal > 0}>{faultTotal}{#if faultTotal}<span class="of">on {faultyCount} {faultyCount === 1 ? "ECU" : "ECUs"}</span>{/if}</div>
         </div>
         <div class="stat wide">
           <div class="stat-label">Offers</div>
@@ -236,4 +242,6 @@
     .flash { grid-column: 2; }
     .shell { overflow: auto; }
   }
+  .stat-value.bad { color: var(--danger); }
+  .stat-value .of { margin-left: 4px; font-weight: 500; font-size: 12px; color: var(--text-muted); }
 </style>

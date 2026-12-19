@@ -20,6 +20,7 @@ use sovd_client::{DataQuery, EntityKind, EntityRef, FaultQuery, SovdClient};
 
 mod config;
 mod flash;
+mod overview;
 mod table;
 mod updates;
 mod values;
@@ -170,6 +171,17 @@ Run this first to confirm --url is right. The desktop app's Connection screen sh
         after_help = "Example:\n  fft-sovd info --url http://127.0.0.1:7690/sovd"
     )]
     Info,
+    /// Every component with its software version and fault count.
+    #[command(
+        visible_alias = "status",
+        long_about = "One table for the whole vehicle: every component with its installed \
+software (sw.version) and how many faults it stores, read in parallel. This is the desktop \
+app's component list. Use it before and after flashing, or to spot ECUs with faults. \
+With --json: [{id, name, swVersion, faults}]; faults is null when a component has no \
+faults resource, swVersion null when it reports none.",
+        after_help = "Examples:\n  fft-sovd overview\n  fft-sovd status --json"
+    )]
+    Overview,
     /// List the entities of one kind (components, apps or areas).
     #[command(
         long_about = "List the entities of one kind. Components are usually ECUs, apps are \
@@ -640,6 +652,7 @@ impl Command {
         let path = |e: &EntityRef| e.segments().join("/");
         match self {
             Self::Info => ("info", String::new()),
+            Self::Overview => ("overview", String::new()),
             Self::List { kind, .. } => ("list", format!("{kind:?}").to_lowercase()),
             Self::Entity { entity } => ("entity", path(&entity.0)),
             Self::Children { entity, .. } => ("children", path(&entity.0)),
@@ -675,6 +688,7 @@ async fn run_command(
     let client = connect(&cli.conn, settings).await?;
     let json = cli.json;
     match &cli.command {
+        Command::Overview => overview::run(&client, json, out).await?,
         Command::Info => {
             let versions = client.version_info().await?;
             let caps = client.server_capabilities().await?;
