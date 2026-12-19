@@ -6,7 +6,7 @@
     type Component, type DataMeta, type EntityDetails, type Fault, type FaultDetail,
   } from "../lib/api";
   import type { EntityKind, EntityRef } from "../lib/flash";
-  import { select, selectedRef, vehicle } from "../lib/connection.svelte";
+  import { refreshSummary, select, selectedRef, vehicle } from "../lib/connection.svelte";
   import { prefs } from "../lib/settings.svelte";
 
   // Resource collections as the server names them in an entity's body.
@@ -88,6 +88,8 @@
     faultDetail = {};
     related = [];
     readAt = null;
+    clearMsg = null;
+    confirmClear = false;
     try {
       const d = await api.entityDetails(ref);
       if (!current(ref)) return;
@@ -169,6 +171,30 @@
       faultDetail[code] = await api.getFault(ref, code);
     } catch (e) {
       faultDetail[code] = errorText(e);
+    }
+  }
+
+  // Clearing faults (`fft-sovd faults clear`). "all" asks first.
+  let confirmClear = $state(false);
+  let clearing = $state(false);
+  let clearMsg = $state<{ ok: boolean; text: string } | null>(null);
+  async function clearFaults(codes: string[]) {
+    const ref = selectedRef();
+    if (!ref) return;
+    clearing = true;
+    clearMsg = null;
+    try {
+      const done = await api.clearFaults(ref, codes);
+      if (!current(ref)) return;
+      clearMsg = { ok: true, text: done.length ? `Cleared ${done.join(", ")}.` : "No faults to clear." };
+      faults = await api.listFaults(ref).catch(() => faults);
+      openFault = null;
+      if (ref.kind === "component") refreshSummary(ref.id);
+    } catch (e) {
+      if (current(ref)) clearMsg = { ok: false, text: errorText(e) };
+    } finally {
+      clearing = false;
+      confirmClear = false;
     }
   }
 
@@ -266,7 +292,21 @@
 
     {#if hasFaults || loading}
     <div class="card">
-      <div class="section-head"><h2>Faults</h2></div>
+      <div class="section-head">
+        <h2>Faults</h2>
+        {#if faults?.length}
+          <span class="small">
+            {#if confirmClear}
+              <span class="muted">Clear {faults.length} fault{faults.length === 1 ? "" : "s"}?</span>
+              <button class="mini danger" onclick={() => clearFaults([])} disabled={clearing}>{clearing ? "Clearing…" : "Clear"}</button>
+              <button class="mini" onclick={() => (confirmClear = false)} disabled={clearing}>Cancel</button>
+            {:else}
+              <button class="mini" onclick={() => (confirmClear = true)} title="Delete every fault on the ECU (fft-sovd faults clear --all)">Clear all</button>
+            {/if}
+          </span>
+        {/if}
+      </div>
+      {#if clearMsg}<p class="small" class:ok={clearMsg.ok} class:error={!clearMsg.ok}>{clearMsg.text}</p>{/if}
       {#if faults === null}
         <p class="muted small">{loading ? "Loading…" : "Faults could not be read."}</p>
       {:else if faults.length === 0}
@@ -294,6 +334,7 @@
                       <pre class="mono">{JSON.stringify(fd.environment_data, null, 2)}</pre>
                     {/if}
                   {/if}
+                  <button class="mini clear-one" onclick={() => clearFaults([f.code])} disabled={clearing} title="fft-sovd faults clear ENTITY {f.code}">Clear this fault</button>
                 </div>
               {/if}
             </li>
@@ -336,6 +377,10 @@
   .live input { width: 13px; height: 13px; margin: 0; accent-color: var(--accent); }
   .mini { height: 24px; padding: 0 10px; font-size: 11.5px; margin-left: 8px; }
   .ok { color: var(--ok); }
+  .section-head + .small { margin: -2px 0 8px; }
+  .mini.danger { background: var(--danger); color: #fff; border-color: transparent; }
+  .clear-one { margin: 2px 0 6px; }
+  .mini.clear-one { margin-left: 0; }
 
   table { width: 100%; border-collapse: collapse; font-size: 13px; }
   tr.cat th {

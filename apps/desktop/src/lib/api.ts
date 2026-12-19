@@ -110,6 +110,8 @@ export const api = {
   readValues: (entity: EntityRef, live = false) => invoke<DataEntry[]>("read_values", { entity, live }),
   /** `fft-sovd faults list ENTITY` */
   listFaults: (entity: EntityRef) => invoke<Fault[]>("list_faults", { entity }),
+  /** `fft-sovd faults clear ENTITY CODE...` (all when `codes` is empty); returns the cleared codes. */
+  clearFaults: (entity: EntityRef, codes: string[]) => invoke<string[]>("clear_faults", { entity, codes }),
   /** `fft-sovd faults get ENTITY CODE` */
   getFault: (entity: EntityRef, code: string) => invoke<FaultDetail>("get_fault", { entity, code }),
   /** `fft-sovd flash`. Starts in the background; progress arrives as events (see flash.ts). */

@@ -72,6 +72,7 @@ pub fn run() {
             commands::entities::read_values,
             commands::entities::list_faults,
             commands::entities::get_fault,
+            commands::entities::clear_faults,
             commands::entities::save_snapshot,
             commands::entities::list_children,
             commands::flash::flash_start,
