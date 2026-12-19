@@ -251,6 +251,22 @@ fft-sovd config reset
 With these defaults a flash needs only the package and the target:
 `fft-sovd flash fw.bin -t bcm`.
 
+#### Tokens in the Keychain / keyring
+
+Tokens saved through `fft-sovd config set connection.token`, `fft-sovd servers
+add --token` or the app's Settings do not stay in `settings.json`: they go to
+the macOS Keychain, or on Linux to the Secret Service (GNOME Keyring,
+KWallet), under the service `fft-sovd-client`. The file then holds a
+reference such as `keyring:default` or `keyring:server/lab`, which the app and
+the CLI both resolve when connecting. Removing a token or a saved server
+deletes its keyring entry.
+
+Where no keyring is available (e.g. a headless server without a Secret
+Service), the token stays in the file and the CLI prints a warning. To keep
+tokens in the file on purpose, `fft-sovd config set connection.keyring false`
+or set `FFT_SOVD_NO_KEYRING=1`. A plain token already in the file moves to
+the keyring the next time the settings are saved.
+
 ### Activity log (profiling)
 
 The desktop app writes everything it does to a plain text log: every

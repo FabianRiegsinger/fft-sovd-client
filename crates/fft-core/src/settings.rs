@@ -7,6 +7,7 @@ use std::fs;
 use std::io;
 use std::path::PathBuf;
 
+use crate::secrets;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -61,8 +62,12 @@ pub struct ConnectionSettings {
     pub remember_last_url: bool,
     /// Request timeout in seconds.
     pub timeout_secs: u64,
-    /// Bearer token sent with every request. Stored in plain text.
+    /// Bearer token sent with every request. When saved with
+    /// [`Settings::save_secure`] it moves to the system keyring and this
+    /// holds a reference such as `keyring:default`.
     pub token: Option<String>,
+    /// Keep tokens in the macOS Keychain / Linux keyring instead of this file.
+    pub keyring: bool,
 }
 
 impl Default for ConnectionSettings {
@@ -73,6 +78,7 @@ impl Default for ConnectionSettings {
             remember_last_url: true,
             timeout_secs: 30,
             token: None,
+            keyring: true,
         }
     }
 }
@@ -263,6 +269,87 @@ impl Settings {
         }
         let text = serde_json::to_string_pretty(self).unwrap_or_default();
         fs::write(path, text + "\n").map_err(io_err)
+    }
+
+    /// Moves plain tokens into the system keyring (when `connection.keyring`
+    /// is on and the platform has one), leaving references in their place,
+    /// and deletes keyring entries `previous` referred to that these
+    /// settings no longer use. Returns one warning per token that stayed
+    /// in plain text and why.
+    pub fn secure_tokens(&mut self, previous: &Self) -> Vec<String> {
+        let mut warnings = Vec::new();
+        if self.connection.keyring && secrets::allowed() {
+            let mut slots: Vec<(String, &mut Option<String>)> =
+                vec![("default".to_owned(), &mut self.connection.token)];
+            for p in &mut self.servers {
+                slots.push((
+                    format!("server/{}", p.name.trim().to_lowercase()),
+                    &mut p.token,
+                ));
+            }
+            for (account, slot) in slots {
+                let Some(token) = slot
+                    .as_deref()
+                    .filter(|t| !t.is_empty() && !secrets::is_ref(t))
+                else {
+                    continue;
+                };
+                match secrets::put(&account, token) {
+                    Ok(reference) => *slot = Some(reference),
+                    Err(e) => {
+                        warnings.push(format!("token {account} stays in the settings file: {e}"));
+                    }
+                }
+            }
+        }
+        let used = self.token_refs();
+        for old in previous.token_refs() {
+            if !used.contains(&old) {
+                if let Err(e) = secrets::forget(&old) {
+                    warnings.push(format!("could not delete {old}: {e}"));
+                }
+            }
+        }
+        warnings
+    }
+
+    fn token_refs(&self) -> Vec<String> {
+        std::iter::once(&self.connection.token)
+            .chain(self.servers.iter().map(|p| &p.token))
+            .filter_map(|t| t.clone().filter(|t| secrets::is_ref(t)))
+            .collect()
+    }
+
+    /// [`Settings::secure_tokens`] against the file at `path`, then writes it.
+    ///
+    /// # Errors
+    /// The file cannot be written.
+    pub fn save_secure_to(&mut self, path: &std::path::Path) -> Result<Vec<String>, SettingsError> {
+        let previous = Self::load_from(path).unwrap_or_default();
+        let warnings = self.secure_tokens(&previous);
+        self.save_to(path)?;
+        Ok(warnings)
+    }
+
+    /// [`Settings::save_secure_to`] the [`settings_file`].
+    ///
+    /// # Errors
+    /// The file cannot be written.
+    pub fn save_secure(&mut self) -> Result<(PathBuf, Vec<String>), SettingsError> {
+        let path = settings_file().ok_or(SettingsError::NoConfigDir)?;
+        let warnings = self.save_secure_to(&path)?;
+        Ok((path, warnings))
+    }
+
+    /// `connection.token` itself, read from the keyring if it is stored there.
+    ///
+    /// # Errors
+    /// The keyring entry cannot be read.
+    pub fn token(&self) -> Result<Option<String>, secrets::SecretError> {
+        match self.connection.token.as_deref().filter(|t| !t.is_empty()) {
+            Some(t) => secrets::resolve(t).map(Some),
+            None => Ok(None),
+        }
     }
 
     /// The saved server called `name` (case-insensitive).

@@ -27,20 +27,37 @@ pub async fn get_settings(state: State<'_, AppState>) -> CommandResult<SettingsI
     })
 }
 
-/// Saves and applies the settings: the activity log is reopened at once,
-/// connection settings apply to the next connect.
+/// What was saved: tokens moved to the keyring come back as references.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Saved {
+    pub settings: Settings,
+    /// Tokens that stayed in plain text, and why.
+    pub warnings: Vec<String>,
+}
+
+/// Saves and applies the settings: tokens move to the keyring, the activity
+/// log is reopened at once, connection settings apply to the next connect.
 #[tauri::command]
-pub async fn save_settings(state: State<'_, AppState>, settings: Settings) -> CommandResult<()> {
-    settings
-        .save()
-        .map_err(|e| CommandError::Sovd(e.to_string()))?;
+pub async fn save_settings(state: State<'_, AppState>, settings: Settings) -> CommandResult<Saved> {
+    // The keyring can block (Secret Service over D-Bus, Keychain prompts).
+    let (settings, warnings) = tauri::async_runtime::spawn_blocking(move || {
+        let mut settings = settings;
+        settings.save_secure().map(|(_, w)| (settings, w))
+    })
+    .await
+    .map_err(|e| CommandError::Sovd(e.to_string()))?
+    .map_err(|e| CommandError::Sovd(e.to_string()))?;
+    for w in &warnings {
+        state.log().log("usage", &format!("settings: {w}"));
+    }
     let log_changed = state.settings().logging != settings.logging;
     if log_changed {
         state.set_log(open_log(&settings));
     }
     state.log().log("usage", "settings saved");
-    state.set_settings(settings);
-    Ok(())
+    state.set_settings(settings.clone());
+    Ok(Saved { settings, warnings })
 }
 
 /// Puts every setting back to its default and returns them.
@@ -51,6 +68,5 @@ pub async fn reset_settings(state: State<'_, AppState>) -> CommandResult<Setting
         servers: state.settings().servers,
         ..Settings::default()
     };
-    save_settings(state, defaults.clone()).await?;
-    Ok(defaults)
+    Ok(save_settings(state, defaults).await?.settings)
 }

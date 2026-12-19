@@ -13,6 +13,7 @@ dirs = "7"
 futures-util = "0.3"
 tokio = { workspace = true, features = ["time"] }
 tokio-util = "0.7"
+keyring-core = "1"
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
@@ -22,3 +23,9 @@ tempfile = "3"
 
 [lints]
 workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+apple-native-keyring-store = { version = "1", features = ["keychain"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus-secret-service-keyring-store = { version = "1", features = ["rt-async-io-crypto-rust"] }

@@ -326,6 +326,8 @@ async fn config_set_get_show_use_the_settings_file() {
     let file = dir.join("settings.json");
     // The only test that touches FFT_SOVD_CONFIG.
     std::env::set_var("FFT_SOVD_CONFIG", &file);
+    // Keep test tokens out of the developer's Keychain / keyring.
+    std::env::set_var("FFT_SOVD_NO_KEYRING", "1");
     let run_cfg = |args: &[&str]| {
         let mut argv = vec!["fft-sovd", "config"];
         argv.extend_from_slice(args);
@@ -388,7 +390,7 @@ async fn config_set_get_show_use_the_settings_file() {
     );
     let list = run_any(&["servers", "list"]).await.unwrap();
     assert!(
-        list.contains("gw    http://10.0.0.5:7690/sovd  (set)  apps/ota_manager"),
+        list.contains("gw    http://10.0.0.5:7690/sovd  (set, plain text)  apps/ota_manager"),
         "{list}"
     );
     assert!(!list.contains("s3"), "tokens are never printed");

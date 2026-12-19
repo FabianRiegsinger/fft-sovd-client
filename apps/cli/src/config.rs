@@ -22,7 +22,7 @@ pub fn run(cmd: &ConfigCmd, json: bool, out: &mut impl Write) -> Result<(), CliE
             let width = entries.iter().map(|(k, _)| k.len()).max().unwrap_or(0);
             for (k, v) in entries {
                 let v = if k == "connection.token" && !v.is_null() {
-                    "\"(set)\"".to_owned()
+                    token_label(v.as_str()).to_owned()
                 } else {
                     v.to_string()
                 };
@@ -43,17 +43,17 @@ pub fn run(cmd: &ConfigCmd, json: bool, out: &mut impl Write) -> Result<(), CliE
         ConfigCmd::Set { key, value } => {
             let mut s = Settings::load_from(&path)?;
             s.set(key, value)?;
-            s.save_to(&path)?;
+            save(&mut s, &path)?;
             writeln!(out, "{key} = {}", s.get(key)?)?;
         }
         ConfigCmd::Reset => {
             // Saved servers are data, not preferences: keep them.
             let servers = Settings::load_from(&path).map_or_else(|_| Vec::new(), |s| s.servers);
-            Settings {
+            let mut s = Settings {
                 servers,
                 ..Settings::default()
-            }
-            .save_to(&path)?;
+            };
+            save(&mut s, &path)?;
             writeln!(out, "Settings reset: {}", path.display())?;
         }
     }
@@ -72,7 +72,10 @@ pub fn servers(cmd: &ServersCmd, json: bool, out: &mut impl Write) -> Result<(),
                 .iter()
                 .cloned()
                 .map(|mut p| {
-                    p.token = p.token.filter(|t| !t.is_empty()).map(|_| "(set)".into());
+                    p.token = p
+                        .token
+                        .filter(|t| !t.is_empty())
+                        .map(|t| token_label(Some(&t)).into());
                     p
                 })
                 .collect();
@@ -115,7 +118,7 @@ pub fn servers(cmd: &ServersCmd, json: bool, out: &mut impl Write) -> Result<(),
                 upload_to: upload_to.as_ref().map(|e| e.0.segments().join("/")),
                 updates_on: updates_on.clone(),
             });
-            s.save_to(&path)?;
+            save(&mut s, &path)?;
             writeln!(
                 out,
                 "{} server {name}: {url}",
@@ -126,9 +129,29 @@ pub fn servers(cmd: &ServersCmd, json: bool, out: &mut impl Write) -> Result<(),
             if !s.remove_server(name) {
                 return Err(SettingsError::UnknownServer(name.clone()).into());
             }
-            s.save_to(&path)?;
+            save(&mut s, &path)?;
             writeln!(out, "Removed server {name}")?;
         }
     }
     Ok(())
+}
+
+/// Saves with tokens moved to the keyring; says on stderr when one cannot be.
+fn save(s: &mut Settings, path: &std::path::Path) -> Result<(), CliError> {
+    let warnings = s.save_secure_to(path)?;
+    for w in &warnings {
+        eprintln!("warning: {w}");
+    }
+    if !warnings.is_empty() {
+        eprintln!("hint: `fft-sovd config set connection.keyring false` keeps tokens in the file without this warning");
+    }
+    Ok(())
+}
+
+fn token_label(token: Option<&str>) -> &'static str {
+    match token {
+        Some(t) if fft_core::secrets::is_ref(t) => "(in keyring)",
+        Some(_) => "(set, plain text)",
+        None => "(none)",
+    }
 }

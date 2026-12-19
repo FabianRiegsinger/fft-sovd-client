@@ -62,6 +62,8 @@ Environment:
   FFT_SOVD_URL       server root, same as --url
   FFT_SOVD_TOKEN     bearer token, same as --token
   FFT_SOVD_LOG_FILE  log file, same as --log-file
+  FFT_SOVD_NO_KEYRING=1  keep tokens in settings.json instead of the macOS
+                     Keychain / Linux keyring
 
 Log file: --log-file without a path appends to the desktop app's activity log
 (macOS ~/Library/Logs/dev.fft.sovd-client/fft-sovd-client.log, Linux
@@ -901,26 +903,26 @@ pub enum CliError {
     Upload(#[from] sovd_client::updates::UploadError),
     #[error("{0}")]
     Failed(String),
+    #[error("token: {0}")]
+    Secret(#[from] fft_core::secrets::SecretError),
 }
 
 /// Builds the client: discovers the SOVD version unless `--no-discover`.
 ///
 /// # Errors
-/// Invalid URL, or the discovery request failed.
-pub async fn connect(
-    conn: &Connection,
-    settings: &Settings,
-) -> Result<SovdClient, sovd_client::Error> {
+/// Invalid URL, a keyring token that cannot be read, or the discovery
+/// request failed.
+pub async fn connect(conn: &Connection, settings: &Settings) -> Result<SovdClient, CliError> {
     let r = conn.resolve(settings);
     let mut builder = SovdClient::builder().timeout(Duration::from_secs(r.timeout));
     if let Some(t) = &r.token {
-        builder = builder.bearer_token(t);
+        builder = builder.bearer_token(fft_core::secrets::resolve(t)?);
     }
-    if conn.no_discover {
-        builder.base_url(&r.url).build()
+    Ok(if conn.no_discover {
+        builder.base_url(&r.url).build()?
     } else {
-        SovdClient::discover(&r.url, builder).await
-    }
+        SovdClient::discover(&r.url, builder).await?
+    })
 }
 
 /// Runs one command and writes its result to `out`.
