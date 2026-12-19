@@ -58,6 +58,7 @@ pub fn run() {
             }
         })
         .manage(commands::flash::FlashState::default())
+        .manage(commands::blocks::BlockSetState::default())
         .invoke_handler(tauri::generate_handler![
             commands::connection::connect,
             commands::connection::disconnect,
@@ -89,6 +90,8 @@ pub fn run() {
             commands::batch::batch_open,
             commands::batch::batch_save,
             commands::batch::batch_start,
+            commands::blocks::blocks_open,
+            commands::blocks::path_kind,
             commands::flash::flash_start,
             commands::flash::flash_cancel,
             commands::flash::component_software_version,

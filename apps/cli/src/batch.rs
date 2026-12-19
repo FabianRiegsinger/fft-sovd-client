@@ -94,12 +94,40 @@ pub async fn run(
     out: &mut impl Write,
 ) -> Result<(), CliError> {
     let (plan, plans) = load(args, settings)?;
+    let options = RunOptions {
+        continue_on_error: plan.continue_on_error || args.continue_on_error,
+        check_version: !args.no_version_check && settings.flash.check_version,
+        json,
+        verbose,
+    };
+    run_plans(client, &plan, &plans, options, log, out).await
+}
+
+/// How [`run_plans`] runs and prints.
+#[derive(Debug, Clone, Copy)]
+#[allow(clippy::struct_excessive_bools, reason = "independent switches")]
+pub struct RunOptions {
+    pub continue_on_error: bool,
+    pub check_version: bool,
+    pub json: bool,
+    pub verbose: bool,
+}
+
+/// Runs resolved steps, printing progress and logging it; Ctrl+C stops.
+/// Shared by `batch` and `flash-blocks`.
+pub async fn run_plans(
+    client: &SovdClient,
+    plan: &BatchPlan,
+    plans: &[sovd_client::flash::FlashPlan],
+    options: RunOptions,
+    log: &fft_core::activity::ActivityLog,
+    out: &mut impl Write,
+) -> Result<(), CliError> {
     let expect: Vec<Option<String>> = plan
         .steps
         .iter()
         .map(|s| s.expect_version.clone())
         .collect();
-    let check_version = !args.no_version_check && settings.flash.check_version;
 
     let cancel = CancellationToken::new();
     let on_ctrl_c = cancel.clone();
@@ -114,19 +142,19 @@ pub async fn run(
     });
     let flow = run_batch(
         client,
-        &plans,
+        plans,
         &expect,
-        plan.continue_on_error || args.continue_on_error,
-        check_version,
+        options.continue_on_error,
+        options.check_version,
         cancel,
         sink,
     );
     let print = async {
         let mut printer = BatchPrinter {
-            json,
-            verbose,
+            json: options.json,
+            verbose: options.verbose,
             log,
-            flash: Printer::new(verbose),
+            flash: Printer::new(options.verbose),
         };
         while let Some(event) = rx.recv().await {
             printer.handle(out, &event)?;

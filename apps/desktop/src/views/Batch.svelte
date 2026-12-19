@@ -1,23 +1,35 @@
 <script lang="ts">
   // Batch card: flash several ECUs one after the other from a plan, the same
   // plans `fft-sovd batch` runs. Steps come from the flash form ("Add") or a
-  // plan file ("Open…").
+  // plan file ("Open…"). It also flashes block sets: a folder or .tar.gz of hex
+  // files, one per flash block ("Blocks…" or drag and drop anywhere on the
+  // window), like `fft-sovd flash-blocks`.
   import { onDestroy, onMount } from "svelte";
   import { errorText } from "../lib/api";
   import { refreshSummary, vehicle } from "../lib/connection.svelte";
   import { flashTargets, prefs } from "../lib/settings.svelte";
   import {
     batchApi,
+    blocksApi,
     emptyPlan,
     fileName,
+    isArchive,
     onBatchEvent,
     type BatchPlan,
+    type BlockSet,
     type BatchReport,
     type StepResult,
   } from "../lib/batch";
   import type { FlashEvent, FlashMode } from "../lib/flash";
 
-  let { draft }: { draft: { package: string; target: string; mode: FlashMode } } = $props();
+  let {
+    draft,
+    onPackage,
+  }: {
+    draft: { package: string; target: string; mode: FlashMode };
+    /** A single dropped file that is not a block set or plan: use it as the flash package. */
+    onPackage?: (path: string) => void;
+  } = $props();
 
   let plan = $state<BatchPlan>(emptyPlan());
   let planPath = $state<string | null>(null);
@@ -33,8 +45,18 @@
   let results = $state<Record<number, StepResult>>({});
   let report = $state<BatchReport | null>(null);
 
-  const canAdd = $derived(draft.package !== "" && draft.target.trim() !== "" && !running);
-  const title = $derived(plan.name || (planPath ? fileName(planPath).replace(/\.json$/i, "") : "Batch"));
+  // The open block set, when the plan came from one.
+  let blocks = $state<{ path: string; set: BlockSet; target: string } | null>(null);
+  let opening = $state(false);
+  let blockMenu = $state(false);
+  let dragging = $state(false);
+  const blockProblems = $derived(blocks?.set.problems ?? []);
+  const blocksReady = $derived(
+    blocks !== null && blockProblems.length === 0 && blocks.target !== "" && plan.steps.length > 0,
+  );
+
+  const canAdd = $derived(draft.package !== "" && draft.target.trim() !== "" && !running && blocks === null);
+  const title = $derived(blocks ? "Blocks" : plan.name || (planPath ? fileName(planPath).replace(/\.json$/i, "") : "Batch"));
 
   function add() {
     plan.steps.push({ package: draft.package, target: draft.target.trim(), mode: draft.mode });
@@ -64,6 +86,80 @@
     live = null;
   }
 
+  async function openBlocks(path: string, target = draft.target.trim()) {
+    error = null;
+    opening = true;
+    try {
+      const opened = await blocksApi.open(path, target);
+      plan = opened.plan;
+      planPath = null;
+      dirty = false;
+      blocks = { path, set: opened.set, target };
+      clearRun();
+    } catch (e) {
+      error = errorText(e);
+    } finally {
+      opening = false;
+    }
+  }
+
+  async function pickBlocks(directory: boolean) {
+    const { open } = await import("@tauri-apps/plugin-dialog");
+    const picked = await open({
+      multiple: false,
+      directory,
+      title: directory ? "Open a folder of hex files" : "Open an archive of hex files",
+      filters: directory ? undefined : [{ name: "Archive", extensions: ["gz", "tgz", "tar"] }],
+    });
+    if (typeof picked === "string") await openBlocks(picked);
+  }
+
+  function closeBlocks() {
+    blocks = null;
+    plan = emptyPlan();
+    clearRun();
+  }
+
+  // Block targets follow the flash form's target: map again when it changes.
+  let retarget: ReturnType<typeof setTimeout> | undefined;
+  $effect(() => {
+    const t = draft.target.trim();
+    if (!blocks || running || t === blocks.target) return;
+    const path = blocks.path;
+    clearTimeout(retarget);
+    retarget = setTimeout(() => openBlocks(path, t), 400);
+  });
+
+  // Drag and drop anywhere on the window: a folder or archive opens as a
+  // block set, a .json as a plan, any other file becomes the flash package.
+  async function dropped(paths: string[]) {
+    const [path] = paths;
+    if (!path || running) return;
+    if (paths.length > 1) {
+      error = "Drop one folder or archive at a time.";
+      return;
+    }
+    if (/\.json$/i.test(path)) {
+      await openPlanFile(path);
+      return;
+    }
+    const kind = isArchive(path) ? "file" : await blocksApi.pathKind(path).catch(() => "missing");
+    if (kind === "dir" || isArchive(path)) await openBlocks(path);
+    else if (kind === "file") onPackage?.(path);
+  }
+
+  async function openPlanFile(picked: string) {
+    try {
+      plan = await batchApi.open(picked);
+      planPath = picked;
+      blocks = null;
+      dirty = false;
+      clearRun();
+    } catch (e) {
+      error = errorText(e);
+    }
+  }
+
   async function openPlan() {
     error = null;
     const { open } = await import("@tauri-apps/plugin-dialog");
@@ -74,14 +170,7 @@
       filters: [{ name: "Batch plan", extensions: ["json"] }],
     });
     if (typeof picked !== "string") return;
-    try {
-      plan = await batchApi.open(picked);
-      planPath = picked;
-      dirty = false;
-      clearRun();
-    } catch (e) {
-      error = errorText(e);
-    }
+    await openPlanFile(picked);
   }
 
   async function savePlan() {
@@ -126,7 +215,18 @@
   }
 
   let unlisten: (() => void) | undefined;
+  let unlistenDrop: (() => void) | undefined;
   onMount(async () => {
+    const { getCurrentWebview } = await import("@tauri-apps/api/webview");
+    unlistenDrop = await getCurrentWebview().onDragDropEvent((e) => {
+      const p = e.payload;
+      if (p.type === "enter") dragging = !running;
+      else if (p.type === "leave") dragging = false;
+      else if (p.type === "drop") {
+        dragging = false;
+        dropped(p.paths);
+      }
+    });
     unlisten = await onBatchEvent((e) => {
       switch (e.kind) {
         case "stepStarted":
@@ -154,7 +254,18 @@
       }
     });
   });
-  onDestroy(() => unlisten?.());
+  onDestroy(() => {
+    unlisten?.();
+    unlistenDrop?.();
+    clearTimeout(retarget);
+  });
+
+  // The card's backdrop-filter would confine a fixed overlay to the card, so
+  // the drop overlay lives on <body>.
+  function portal(node: HTMLElement) {
+    document.body.appendChild(node);
+    return { destroy: () => node.remove() };
+  }
 
   type RowState = StepResult["status"] | "running" | "queued" | "idle";
   function stepState(i: number): RowState {
@@ -174,15 +285,45 @@
   <div class="head">
     <h2>{title}{#if dirty}<span class="muted dirty" title="Not saved">•</span>{/if}</h2>
     <span class="tools">
-      <button class="mini" onclick={openPlan} disabled={running}>Open…</button>
-      <button class="mini" onclick={savePlan} disabled={running || plan.steps.length === 0}>Save…</button>
+      <span class="menu-wrap">
+        <button class="mini" onclick={() => (blockMenu = !blockMenu)} disabled={running || opening}
+          aria-expanded={blockMenu} title="Flash one ECU from hex files, one file per block">Blocks…</button>
+        {#if blockMenu}
+          <span class="menu" role="menu">
+            <button role="menuitem" onclick={() => { blockMenu = false; pickBlocks(true); }}>Folder of hex files…</button>
+            <button role="menuitem" onclick={() => { blockMenu = false; pickBlocks(false); }}>Archive (.tar.gz)…</button>
+          </span>
+        {/if}
+      </span>
+      {#if blocks}
+        <button class="mini" onclick={closeBlocks} disabled={running}>Close</button>
+      {:else}
+        <button class="mini" onclick={openPlan} disabled={running}>Open…</button>
+        <button class="mini" onclick={savePlan} disabled={running || plan.steps.length === 0}>Save…</button>
+      {/if}
     </span>
   </div>
 
-  {#if plan.steps.length === 0}
+  {#if dragging}
+    <div class="drop-overlay" aria-hidden="true" use:portal>
+      <div>Drop a folder or <code>.tar.gz</code> of hex files to flash its blocks{#if draft.target.trim()}&nbsp;to <strong>{draft.target.trim()}</strong>{/if}</div>
+    </div>
+  {/if}
+
+  {#if blocks}
+    <div class="blocks-head">
+      <span class="muted">{blocks.set.archive ? "Archive" : "Folder"}</span>
+      <span class="mono src" title={blocks.set.source}>{fileName(blocks.set.source)}</span>
+      <span class="muted">→ {blocks.target || "choose a target above"}</span>
+    </div>
+  {/if}
+
+  {#if plan.steps.length === 0 && !blocks}
     <p class="muted empty">
       Flash several ECUs in one run. Choose a package and target above, then
       <strong>Add to batch</strong>, or open a plan file (the same format as <code>fft-sovd batch</code>).
+      To flash one ECU block by block, open or drop a folder or <code>.tar.gz</code> of hex files;
+      the hex id in each file name (<code>BCM_0x1A.hex</code>) says which block it is.
     </p>
   {:else}
     <ol class="steps">
@@ -193,6 +334,9 @@
           <span class="num">{#if st === "completed"}✓{:else if st === "failed" || st === "cancelled"}✕{:else}{i + 1}{/if}</span>
           <div class="what">
             <div class="line">
+              {#if blocks?.set.files[i]?.block}
+                <span class="block mono">{blocks.set.files[i].block}</span>
+              {/if}
               <span class="target">{step.target}</span>
               <span class="arrow">←</span>
               <span class="mono pkg" title={step.package}>{fileName(step.package)}</span>
@@ -206,6 +350,8 @@
               <div class="sub error">{r.error}</div>
             {:else if r?.status === "skipped"}
               <div class="sub">skipped</div>
+            {:else if blocks}
+              <div class="sub">{((blocks.set.files[i]?.size ?? 0) / 1024).toFixed(1)} KiB{#if blocks.set.files[i]?.name.includes("/")}&nbsp;· in {blocks.set.files[i].name.split("/").slice(0, -1).join("/")}{/if}</div>
             {:else}
               <label class="sub expect">
                 expect
@@ -214,7 +360,7 @@
               </label>
             {/if}
           </div>
-          {#if !running}
+          {#if !running && !blocks}
             <span class="row-tools">
               <button class="mini icon" title="Move up" onclick={() => move(i, -1)} disabled={i === 0}>↑</button>
               <button class="mini icon" title="Move down" onclick={() => move(i, 1)} disabled={i === plan.steps.length - 1}>↓</button>
@@ -226,6 +372,25 @@
     </ol>
   {/if}
 
+  {#if blocks && (blockProblems.length > 0 || blocks.set.ignored.length > 0)}
+    <div class="block-notes">
+      {#if blockProblems.length > 0}
+        <p class="problems">Not flashing until this is fixed:</p>
+        <ul>
+          {#each blockProblems as p}<li class="problem">{p}</li>{/each}
+        </ul>
+        <p class="muted hint">The block id is the hex number in each file name, e.g. <code>BCM_0x1A.hex</code> or
+          <code>BCM_1A.hex</code>. A different naming can be set as a regex in Settings → Block sets.</p>
+      {/if}
+      {#if blocks.set.ignored.length > 0}
+        <details>
+          <summary class="muted">{blocks.set.ignored.length} other file{blocks.set.ignored.length === 1 ? "" : "s"} ignored</summary>
+          <ul class="mono ignored">{#each blocks.set.ignored as f}<li>{f}</li>{/each}</ul>
+        </details>
+      {/if}
+    </div>
+  {/if}
+
   {#if report}
     <div class="summary" class:ok={count("completed") === report.steps.length}>
       Done in {secs(report.elapsedMs)}: {count("completed")} completed{#if count("failed") + count("cancelled")}, {count("failed") + count("cancelled")} failed{/if}{#if count("skipped")}, {count("skipped")} skipped{/if}
@@ -234,10 +399,18 @@
 
   {#if confirming}
     <div class="confirm" role="alertdialog" aria-label="Confirm batch">
+      {#if blocks}
+        <p>
+          Flash <strong>{plan.steps.length} block{plan.steps.length === 1 ? "" : "s"}</strong> of
+          {fileName(blocks.set.source)} to <strong>{blocks.target}</strong>, one after the other
+          ({blocks.set.files.slice(0, plan.steps.length).map((f) => f.block).join(", ")})? The ECU is reprogrammed.
+        </p>
+      {:else}
       <p>
         Flash <strong>{plan.steps.length} ECU{plan.steps.length === 1 ? "" : "s"}</strong> one after the other
         ({plan.steps.map((s) => s.target).join(", ")})? Each ECU is reprogrammed.
       </p>
+      {/if}
       <div class="actions">
         <button onclick={() => (confirming = false)}>Cancel</button>
         <button class="primary" onclick={run}>Flash all</button>
@@ -250,11 +423,20 @@
         <input type="checkbox" bind:checked={plan.continueOnError} disabled={running} onchange={() => (dirty = true)} />
         Continue after a failure
       </label>
-      <button onclick={add} disabled={!canAdd} title="Add the package and target from the form above">Add to batch</button>
+      {#if !blocks}
+        <button onclick={add} disabled={!canAdd} title="Add the package and target from the form above">Add to batch</button>
+      {/if}
       {#if running}
         <button class="secondary" onclick={cancel} disabled={cancelling}>{cancelling ? "Stopping…" : "Stop"}</button>
       {:else}
-        <button class="primary" onclick={requestRun} disabled={plan.steps.length === 0}>Run batch</button>
+        {#if blocks}
+          <button class="primary" onclick={requestRun} disabled={!blocksReady || opening}
+            title={blocks.target ? "" : "Choose the target ECU in the form above"}>
+            Flash {plan.steps.length} block{plan.steps.length === 1 ? "" : "s"}
+          </button>
+        {:else}
+          <button class="primary" onclick={requestRun} disabled={plan.steps.length === 0}>Run batch</button>
+        {/if}
       {/if}
     </div>
   {/if}
@@ -262,8 +444,8 @@
 
 <style>
   .batch { display: flex; flex-direction: column; gap: 12px; padding: 16px 18px; }
-  .head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-  .head h2 { margin: 0; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .head h2 { margin: 0; min-width: 4.5em; max-width: 100%; flex: 0 1 auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .tools { flex: none; }
   .dirty { margin-left: 6px; }
   .tools { display: flex; gap: 6px; }
@@ -301,4 +483,25 @@
   .actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
   .toggle { display: flex; align-items: center; gap: 6px; font-size: 12.5px; margin-right: auto; }
   .error-text { color: var(--danger); font-size: 12.5px; flex-basis: 100%; text-align: right; }
+  .menu-wrap { position: relative; }
+  .menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 20; display: flex; flex-direction: column;
+    min-width: 190px; padding: 4px; border-radius: 12px; background: var(--surface); box-shadow: 0 8px 30px rgb(0 0 0 / 0.16); }
+  .menu button { text-align: left; background: transparent; border: 0; border-radius: 8px; padding: 7px 10px; font-size: 12.5px; }
+  .menu button:hover { background: var(--surface-2); }
+  .blocks-head { display: flex; align-items: baseline; gap: 6px; font-size: 12.5px; min-width: 0; }
+  .blocks-head .src { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .block { flex: none; font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 6px;
+    background: color-mix(in srgb, var(--accent) 18%, transparent); }
+  .block-notes { display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; }
+  .block-notes p, .block-notes ul { margin: 0; }
+  .block-notes ul { padding-left: 18px; }
+  .problems { color: var(--danger); font-weight: 600; }
+  .problem { color: var(--danger); }
+  .hint { font-size: 12px; }
+  .ignored { font-size: 11.5px; color: var(--text-muted); }
+  .drop-overlay { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; pointer-events: none;
+    background: color-mix(in srgb, var(--accent) 14%, transparent); backdrop-filter: blur(4px);
+    border: 3px dashed color-mix(in srgb, var(--accent) 60%, transparent); }
+  .drop-overlay > div { padding: 18px 26px; border-radius: 16px; background: var(--surface); font-size: 15px;
+    box-shadow: 0 10px 40px rgb(0 0 0 / 0.18); }
 </style>

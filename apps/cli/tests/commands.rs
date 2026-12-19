@@ -639,3 +639,141 @@ async fn batch_dry_run_resolves_the_plan_without_a_server() {
     let err = run_batch(&[]).await.unwrap_err().to_string();
     assert!(err.contains("step 2") && err.contains("not found"), "{err}");
 }
+
+#[tokio::test]
+async fn flash_blocks_flashes_each_block_of_an_archive_in_order() {
+    use std::sync::{Arc, Mutex};
+    use wiremock::matchers::path_regex;
+
+    let dir = tempfile_dir("blocks");
+    let src = dir.join("release");
+    std::fs::create_dir_all(&src).unwrap();
+    for b in ["0x03", "0x01", "0x1A", "0x02", "0x40"] {
+        std::fs::write(src.join(format!("BCM_8W0907_{b}.hex")), b":00000001FF\n").unwrap();
+    }
+    std::fs::write(src.join("readme.txt"), b"notes").unwrap();
+    let archive = dir.join("release.tar.gz");
+    let ok = std::process::Command::new("tar")
+        .args([
+            "czf",
+            archive.to_str().unwrap(),
+            "-C",
+            dir.to_str().unwrap(),
+            "release",
+        ])
+        .status()
+        .unwrap();
+    assert!(ok.success());
+
+    let s = server().await;
+    let names = Arc::new(Mutex::new(Vec::<String>::new()));
+    let phases = Arc::new(Mutex::new(
+        std::collections::HashMap::<String, String>::new(),
+    ));
+    Mock::given(method("POST"))
+        .and(path_regex(
+            r"^/sovd/v1/apps/update-example/bulk-data/updates$",
+        ))
+        .respond_with(ResponseTemplate::new(201).set_body_json(json!({ "id": "f" })))
+        .mount(&s)
+        .await;
+    let seen = Arc::clone(&names);
+    Mock::given(method("POST"))
+        .and(path("/sovd/v1/updates"))
+        .respond_with(move |r: &wiremock::Request| {
+            let m: serde_json::Value = serde_json::from_slice(&r.body).unwrap();
+            seen.lock()
+                .unwrap()
+                .push(m["update_name"].as_str().unwrap_or_default().to_owned());
+            ResponseTemplate::new(201).set_body_json(json!({ "id": m["id"] }))
+        })
+        .mount(&s)
+        .await;
+    let set = Arc::clone(&phases);
+    Mock::given(method("PUT"))
+        .and(path_regex(r"^/sovd/v1/updates/[^/]+/(prepare|execute)$"))
+        .respond_with(move |r: &wiremock::Request| {
+            let parts: Vec<&str> = r.url.path().rsplit('/').take(2).collect();
+            set.lock()
+                .unwrap()
+                .insert(parts[1].to_owned(), parts[0].to_owned());
+            ResponseTemplate::new(202)
+        })
+        .mount(&s)
+        .await;
+    let get = Arc::clone(&phases);
+    Mock::given(method("GET"))
+        .and(path_regex(r"^/sovd/v1/updates/[^/]+/status$"))
+        .respond_with(move |r: &wiremock::Request| {
+            let id = r.url.path().rsplit('/').nth(1).unwrap().to_owned();
+            let phase = get.lock().unwrap().get(&id).cloned().unwrap_or_default();
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "phase": phase, "status": "completed", "progress": 100 }))
+        })
+        .mount(&s)
+        .await;
+
+    let out = fft_sovd(
+        &s,
+        &[
+            "--no-config",
+            "flash-blocks",
+            archive.to_str().unwrap(),
+            "-t",
+            "bcm",
+            "--no-version-check",
+            "--expect-blocks",
+            "01,02,03,1A,40",
+        ],
+    )
+    .await;
+    assert!(
+        out.contains("1  0x01   release/BCM_8W0907_0x01.hex"),
+        "{out}"
+    );
+    assert!(out.contains("ignored  release/readme.txt"), "{out}");
+    assert!(out.contains("5 completed, 0 failed, 0 skipped"), "{out}");
+    assert_eq!(
+        *names.lock().unwrap(),
+        [
+            "bcm block 0x01 (BCM_8W0907_0x01.hex)",
+            "bcm block 0x02 (BCM_8W0907_0x02.hex)",
+            "bcm block 0x03 (BCM_8W0907_0x03.hex)",
+            "bcm block 0x1A (BCM_8W0907_0x1A.hex)",
+            "bcm block 0x40 (BCM_8W0907_0x40.hex)",
+        ]
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn flash_blocks_refuses_an_unclear_mapping() {
+    let dir = tempfile_dir("blocks-bad");
+    for n in ["BCM_0x01.hex", "BCM_0x01_copy.hex", "BCM_app.hex"] {
+        std::fs::write(dir.join(n), b":00000001FF\n").unwrap();
+    }
+    let cli = Cli::try_parse_from([
+        "fft-sovd",
+        "--no-config",
+        "flash-blocks",
+        dir.to_str().unwrap(),
+        "-t",
+        "bcm",
+        "--dry-run",
+    ])
+    .unwrap();
+    let mut out = Vec::new();
+    let err = run(&cli, &mut out).await.unwrap_err().to_string();
+    let out = String::from_utf8(out).unwrap();
+    assert!(err.contains("block 0x01 is in more than one file"), "{err}");
+    assert!(err.contains("BCM_app.hex: no hex block id"), "{err}");
+    assert!(out.contains("?      BCM_app.hex"), "{out}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+fn tempfile_dir(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("fft-sovd-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
