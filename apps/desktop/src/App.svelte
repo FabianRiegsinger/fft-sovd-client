@@ -11,7 +11,7 @@
   import Activity from "./views/Activity.svelte";
   import { listen } from "@tauri-apps/api/event";
   import { onMount } from "svelte";
-  import { loadSettings, parseEntity, prefs } from "./lib/settings.svelte";
+  import { active, flashTargets, loadSettings, parseEntity, prefs, saveSettings, type ServerProfile } from "./lib/settings.svelte";
 
   let url = $state("http://127.0.0.1:7690/sovd");
 
@@ -80,12 +80,34 @@
       .map(([k]) => k.replace("_", "-")),
   );
 
-  async function connect(e?: SubmitEvent) {
+  const servers = $derived(prefs.value?.servers ?? []);
+  let saveName = $state("");
+  let saving = $state(false);
+
+  // Connect through a saved server: its URL, token and flash targets.
+  function connectTo(p: ServerProfile) {
+    url = p.url;
+    connect(undefined, p);
+  }
+
+  async function saveServer(e: SubmitEvent) {
+    e.preventDefault();
+    const name = saveName.trim();
+    if (!name || !url.trim() || !prefs.value) return;
+    const s = $state.snapshot(prefs.value);
+    s.servers = [...(s.servers ?? []).filter((p) => p.name.toLowerCase() !== name.toLowerCase()), { name, url: url.trim() }];
+    await saveSettings(s).catch((err) => (error = errorText(err)));
+    saveName = "";
+    saving = false;
+  }
+
+  async function connect(e?: SubmitEvent, profile: ServerProfile | null = null) {
     e?.preventDefault();
     busy = true;
     error = null;
     try {
-      connection.info = await api.connect(url.trim());
+      connection.info = await api.connect(url.trim(), profile?.name ?? null);
+      active.server = profile;
       // The backend may have remembered this URL in the settings.
       loadSettings().catch(() => {});
       loadComponents();
@@ -99,6 +121,7 @@
   async function disconnect() {
     await api.disconnect();
     connection.info = null;
+    active.server = null;
     vehicle.components = [];
     vehicle.selected = null;
   }
@@ -123,7 +146,7 @@
         <span class="dot on"></span>
         <div class="stat">
           <div class="stat-label">Server</div>
-          <div class="stat-value mono" title={connection.info.base_url}>{host(connection.info.base_url)}</div>
+          <div class="stat-value" title={connection.info.base_url}>{#if active.server}{active.server.name} <span class="of mono">{host(connection.info.base_url)}</span>{:else}<span class="mono">{host(connection.info.base_url)}</span>{/if}</div>
         </div>
         <div class="stat">
           <div class="stat-label">SOVD</div>
@@ -171,7 +194,7 @@
     <aside class="col list">
       <div class="grow"><ComponentList /></div>
       <Updates
-        on={prefs.value?.flash.updatesOn.trim() ? parseEntity(prefs.value.flash.updatesOn) : null}
+        on={flashTargets().updatesOn.trim() ? parseEntity(flashTargets().updatesOn) : null}
         reloadKey={vehicle.updatesRevision}
       />
     </aside>
@@ -191,6 +214,18 @@
           <button class="primary" disabled={busy || !url.trim()}>{busy ? "Connecting…" : "Connect"}</button>
         </div>
         {#if error}<p class="error">{error}</p>{/if}
+        {#if servers.length}
+          <div class="saved">
+            <span class="hint muted">Saved servers</span>
+            <div class="pills">
+              {#each servers as p (p.name)}
+                <button type="button" class="pill" onclick={() => connectTo(p)} disabled={busy} title="{p.url}{p.uploadTo ? ` · uploads to ${p.uploadTo}` : ''} (fft-sovd --server {p.name})">
+                  <span class="pill-name">{p.name}</span><span class="pill-url mono">{host(p.url)}</span>
+                </button>
+              {/each}
+            </div>
+          </div>
+        {/if}
         <p class="hint muted">
           Defaults, timeout and token are in Settings ({navigator.platform.startsWith("Mac") ? "⌘," : "Ctrl+,"}).
         </p>
@@ -198,6 +233,15 @@
           No server at hand? Run <span class="mono">server/start.sh</span> from the repository for a local
           test server with flashable demo ECUs.
         </p>
+      </form>
+      <form class="save-server" onsubmit={saveServer}>
+        {#if saving}
+          <input bind:value={saveName} placeholder="Name, e.g. bench" aria-label="Server name" spellcheck="false" />
+          <button class="mini" disabled={!saveName.trim() || !url.trim()}>Save</button>
+          <button type="button" class="mini" onclick={() => (saving = false)}>Cancel</button>
+        {:else}
+          <button type="button" class="link" onclick={() => (saving = true)} disabled={!url.trim()}>Save this address as a server…</button>
+        {/if}
       </form>
     </section>
   {/if}
@@ -257,7 +301,16 @@
   .list { display: flex; flex-direction: column; gap: 12px; overflow: hidden; }
   .list .grow { flex: 1; min-height: 160px; }
 
-  .welcome { display: grid; place-items: center; }
+  .welcome { display: grid; place-content: center; justify-items: center; gap: 10px; }
+  .saved { display: flex; flex-direction: column; gap: 6px; }
+  .pills { display: flex; flex-wrap: wrap; gap: 8px; }
+  .pill { height: auto; padding: 7px 14px; border-radius: 14px; display: flex; flex-direction: column; align-items: flex-start; gap: 1px; }
+  .pill-name { font-weight: 600; font-size: 13px; }
+  .pill-url { font-size: 11px; color: var(--text-muted); }
+  .save-server { display: flex; gap: 8px; align-items: center; }
+  .save-server input { height: 30px; width: 200px; font-size: 12.5px; }
+  .save-server .mini { height: 30px; padding: 0 12px; font-size: 12px; }
+  .link { background: none; border: none; box-shadow: none; padding: 0; height: auto; color: var(--text-muted); font-size: 12.5px; text-decoration: underline; cursor: pointer; }
   .welcome form { width: min(620px, 100%); display: flex; flex-direction: column; gap: 12px; }
   .welcome p { margin: 0; }
   .row { display: flex; gap: 10px; }

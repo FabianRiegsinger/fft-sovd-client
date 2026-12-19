@@ -29,6 +29,25 @@ pub struct Settings {
     pub flash: FlashSettings,
     pub logging: LoggingSettings,
     pub appearance: AppearanceSettings,
+    /// Saved servers (`fft-sovd servers`, `--server NAME`, the app's
+    /// connect screen). Each can carry its own token and flash targets.
+    pub servers: Vec<ServerProfile>,
+}
+
+/// A saved server. Empty or missing fields fall back to the general settings.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ServerProfile {
+    pub name: String,
+    pub url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub token: Option<String>,
+    /// Overrides `flash.uploadTo` on this server, e.g. `apps/ota_manager`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub upload_to: Option<String>,
+    /// Overrides `flash.updatesOn`; `""` means vehicle level.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub updates_on: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -188,6 +207,8 @@ pub enum SettingsError {
     UnknownKey(String),
     #[error("invalid value for {key}: {message}")]
     InvalidValue { key: String, message: String },
+    #[error("no saved server {0:?}; run `fft-sovd servers list`")]
+    UnknownServer(String),
 }
 
 impl Settings {
@@ -242,6 +263,57 @@ impl Settings {
         }
         let text = serde_json::to_string_pretty(self).unwrap_or_default();
         fs::write(path, text + "\n").map_err(io_err)
+    }
+
+    /// The saved server called `name` (case-insensitive).
+    #[must_use]
+    pub fn server(&self, name: &str) -> Option<&ServerProfile> {
+        self.servers
+            .iter()
+            .find(|p| p.name.eq_ignore_ascii_case(name.trim()))
+    }
+
+    /// Adds `profile`, replacing a saved server with the same name.
+    pub fn upsert_server(&mut self, profile: ServerProfile) {
+        match self
+            .servers
+            .iter_mut()
+            .find(|p| p.name.eq_ignore_ascii_case(&profile.name))
+        {
+            Some(slot) => *slot = profile,
+            None => self.servers.push(profile),
+        }
+    }
+
+    /// Removes the saved server called `name`; whether there was one.
+    pub fn remove_server(&mut self, name: &str) -> bool {
+        let before = self.servers.len();
+        self.servers
+            .retain(|p| !p.name.eq_ignore_ascii_case(name.trim()));
+        self.servers.len() != before
+    }
+
+    /// These settings as they apply on the saved server `name`: its URL,
+    /// token and flash targets replace the general ones where it sets them.
+    ///
+    /// # Errors
+    /// No server of that name.
+    pub fn for_server(&self, name: &str) -> Result<Self, SettingsError> {
+        let p = self
+            .server(name)
+            .ok_or_else(|| SettingsError::UnknownServer(name.to_owned()))?;
+        let mut s = self.clone();
+        s.connection.url.clone_from(&p.url);
+        if let Some(t) = p.token.as_ref().filter(|t| !t.is_empty()) {
+            s.connection.token = Some(t.clone());
+        }
+        if let Some(u) = p.upload_to.as_ref().filter(|u| !u.trim().is_empty()) {
+            s.flash.upload_to.clone_from(u);
+        }
+        if let Some(u) = &p.updates_on {
+            s.flash.updates_on.clone_from(u);
+        }
+        Ok(s)
     }
 
     /// Every key as `section.key` with its current value, in file order.
@@ -314,6 +386,45 @@ mod tests {
         assert_eq!(s.connection.timeout_secs, 5);
         assert_eq!(s.connection.url, ConnectionSettings::default().url);
         assert_eq!(s.flash, FlashSettings::default());
+    }
+
+    #[test]
+    fn saved_servers_override_url_token_and_flash_targets() {
+        let mut s = Settings::default();
+        s.upsert_server(ServerProfile {
+            name: "Gateway".into(),
+            url: "http://10.0.0.5:7690/sovd".into(),
+            token: Some("t0k".into()),
+            upload_to: Some("apps/ota_manager".into()),
+            updates_on: Some("apps/ota_manager".into()),
+        });
+        s.upsert_server(ServerProfile {
+            name: "local".into(),
+            url: "http://127.0.0.1:7690/sovd".into(),
+            ..ServerProfile::default()
+        });
+        assert_eq!(s.servers.len(), 2);
+        let g = s.for_server("gateway").unwrap();
+        assert_eq!(g.connection.url, "http://10.0.0.5:7690/sovd");
+        assert_eq!(g.connection.token.as_deref(), Some("t0k"));
+        assert_eq!(g.flash.upload_to, "apps/ota_manager");
+        assert_eq!(g.flash.updates_on, "apps/ota_manager");
+        let l = s.for_server("local").unwrap();
+        assert_eq!(l.flash.upload_to, FlashSettings::default().upload_to);
+        assert!(matches!(
+            s.for_server("nope"),
+            Err(SettingsError::UnknownServer(_))
+        ));
+        // Same name replaces; remove is case-insensitive.
+        s.upsert_server(ServerProfile {
+            name: "LOCAL".into(),
+            url: "http://127.0.0.1:8080/sovd".into(),
+            ..ServerProfile::default()
+        });
+        assert_eq!(s.servers.len(), 2);
+        assert!(s.remove_server("local"));
+        assert!(!s.remove_server("local"));
+        assert_eq!(s.servers.len(), 1);
     }
 
     #[test]

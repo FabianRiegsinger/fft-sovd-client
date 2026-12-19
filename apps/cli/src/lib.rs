@@ -134,6 +134,17 @@ pub struct Connection {
     #[arg(long, env = "FFT_SOVD_TOKEN", hide_env_values = true, global = true)]
     pub token: Option<String>,
 
+    /// Use a saved server (`fft-sovd servers list`): its URL, token and flash
+    /// targets become the defaults. --url, --token and flash flags still win.
+    #[arg(
+        long,
+        short = 's',
+        env = "FFT_SOVD_SERVER",
+        global = true,
+        value_name = "NAME"
+    )]
+    pub server: Option<String>,
+
     /// Request timeout in seconds. [default: connection.timeoutSecs from the settings, else 30]
     #[arg(long, global = true)]
     pub timeout: Option<u64>,
@@ -299,6 +310,17 @@ app's Operations section does the same. Exit code 1 when the operation fails.",
         after_help = "Examples:\n  fft-sovd operations list components/bcm\n  fft-sovd operations run components/bcm selfTest\n  fft-sovd operations run components/bcm ecuReset --param resetType=hard\n  fft-sovd operations run components/bcm selfTest --no-wait --json\n  fft-sovd operations status components/bcm selfTest exec-1"
     )]
     Operations(OperationsCmd),
+    /// Save servers by name and use them with --server NAME.
+    #[command(subcommand)]
+    #[command(
+        long_about = "Saved servers: a name for a server's URL, plus its own token and flash \
+targets if it needs them (the OpenSOVD gateway takes uploads on apps/ota_manager, the \
+local test server on apps/update-example). Use one with --server NAME (or \
+FFT_SOVD_SERVER) on any command. The desktop app lists the same servers on its connect \
+screen and in Settings.",
+        after_help = "Examples:\n  fft-sovd servers add bench http://10.0.0.5:7690/sovd --token $TOKEN\n  fft-sovd servers add gateway http://127.0.0.1:7690/sovd --upload-to apps/ota_manager --updates-on apps/ota_manager\n  fft-sovd servers list\n  fft-sovd --server bench overview\n  fft-sovd servers remove bench"
+    )]
+    Servers(ServersCmd),
     /// Show or change the settings shared with the desktop app.
     #[command(subcommand)]
     #[command(
@@ -605,6 +627,31 @@ pub enum BulkCmd {
 }
 
 #[derive(Debug, Subcommand)]
+pub enum ServersCmd {
+    /// Every saved server (tokens are not shown).
+    #[command(visible_alias = "ls")]
+    List,
+    /// Save a server, or replace the one with the same name.
+    Add {
+        name: String,
+        /// Server root, e.g. `http://10.0.0.5:7690/sovd`.
+        url: String,
+        /// Bearer token for this server.
+        #[arg(long)]
+        token: Option<String>,
+        /// Where flash uploads on this server, e.g. `apps/ota_manager`.
+        #[arg(long)]
+        upload_to: Option<EntityArg>,
+        /// Entity holding the updates on this server; "" for vehicle level.
+        #[arg(long)]
+        updates_on: Option<String>,
+    },
+    /// Forget a saved server.
+    #[command(visible_alias = "rm")]
+    Remove { name: String },
+}
+
+#[derive(Debug, Subcommand)]
 pub enum ConfigCmd {
     /// Print where the settings file is.
     Path,
@@ -615,7 +662,7 @@ pub enum ConfigCmd {
     /// Change one setting, e.g. `set flash.mode automated`. Values are JSON
     /// (true, 30, "text") or plain text.
     Set { key: String, value: String },
-    /// Put every setting back to its default.
+    /// Put every setting back to its default (saved servers are kept).
     Reset,
 }
 
@@ -841,6 +888,7 @@ pub async fn connect(
 pub async fn run(cli: &Cli, out: &mut impl Write) -> Result<(), CliError> {
     match &cli.command {
         Command::Config(cmd) => return config::run(cmd, cli.json, out),
+        Command::Servers(cmd) => return config::servers(cmd, cli.json, out),
         Command::Log(cmd) => return log::run(cli, cmd, out).await,
         Command::Completions { shell } => return docs::completions(*shell, out),
         Command::Diff(args) if args.after.is_some() => {
@@ -849,7 +897,7 @@ pub async fn run(cli: &Cli, out: &mut impl Write) -> Result<(), CliError> {
         Command::Man { dir } => return docs::man(dir.as_deref(), out),
         _ => {}
     }
-    let settings = cli.settings();
+    let settings = cli.settings()?;
     let log = cli.activity_log(&settings);
     let (action, target) = cli.command.describe();
     log.log(
@@ -873,17 +921,25 @@ pub async fn run(cli: &Cli, out: &mut impl Write) -> Result<(), CliError> {
 }
 
 impl Cli {
-    /// The settings file, unless `--no-config`. A broken file is reported on
-    /// stderr and the defaults are used.
-    #[must_use]
-    pub fn settings(&self) -> Settings {
-        if self.no_config {
-            return Settings::default();
-        }
-        Settings::load().unwrap_or_else(|e| {
-            eprintln!("warning: {e}; using default settings");
+    /// The settings file, unless `--no-config`, as they apply on the
+    /// `--server` if one is named. A broken file is reported on stderr and
+    /// the defaults are used.
+    ///
+    /// # Errors
+    /// `--server` names no saved server.
+    pub fn settings(&self) -> Result<Settings, CliError> {
+        let base = if self.no_config {
             Settings::default()
-        })
+        } else {
+            Settings::load().unwrap_or_else(|e| {
+                eprintln!("warning: {e}; using default settings");
+                Settings::default()
+            })
+        };
+        match self.conn.server.as_deref().map(str::trim) {
+            Some(name) if !name.is_empty() => Ok(base.for_server(name)?),
+            _ => Ok(base),
+        }
     }
 
     /// The log `--log-file` (or the `logging.cli` setting) asks for, or a
@@ -943,6 +999,7 @@ impl Command {
             ),
             Self::Flash(f) => ("flash", format!("{} -> {}", f.package.display(), f.target)),
             Self::Config(_) => ("config", String::new()),
+            Self::Servers(_) => ("servers", String::new()),
             Self::Log(_) => ("log", String::new()),
             Self::Completions { .. } => ("completions", String::new()),
             Self::Man { .. } => ("man", String::new()),
@@ -1087,6 +1144,7 @@ async fn run_command(
             flash::run(&client, args, settings, json, cli.verbose, log, out).await?;
         }
         Command::Config(cmd) => config::run(cmd, json, out)?,
+        Command::Servers(cmd) => config::servers(cmd, json, out)?,
         Command::Log(cmd) => log::run(cli, cmd, out).await?,
         Command::Completions { shell } => docs::completions(*shell, out)?,
         Command::Man { dir } => docs::man(dir.as_deref(), out)?,

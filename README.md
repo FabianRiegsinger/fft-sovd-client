@@ -73,6 +73,7 @@ fft-sovd man --dir ~/.local/share/man/man1                # then: man fft-sovd
 | Option | Env | Default | |
 | --- | --- | --- | --- |
 | `-u`, `--url` | `FFT_SOVD_URL` | `connection.url` setting, else `http://localhost:7690/sovd` | Server root; the SOVD version is discovered from its version-info |
+| `-s`, `--server NAME` | `FFT_SOVD_SERVER` | none | Use a saved server: its URL, token and flash targets become the defaults |
 | `--no-discover` | | off | Treat `--url` as the versioned base URI (e.g. `.../sovd/v1`) |
 | `--token` | `FFT_SOVD_TOKEN` | `connection.token` setting | Bearer token sent with every request |
 | `--timeout` | | `connection.timeoutSecs` setting, else `30` | Request timeout in seconds |
@@ -83,6 +84,17 @@ fft-sovd man --dir ~/.local/share/man/man1                # then: man fft-sovd
 
 Options work before or after the command. No server at hand? Start the local
 test server with `server/start.sh` (see [server/README.md](server/README.md)).
+
+Save the servers you use, each with its own token and flash targets, and pick
+one by name. The desktop app shows the same list on its connect screen and in
+Settings:
+
+```sh
+fft-sovd servers add bench http://10.0.0.5:7690/sovd --token "$TOKEN"
+fft-sovd servers add mock http://127.0.0.1:7690/sovd --upload-to apps/ota_manager --updates-on apps/ota_manager
+fft-sovd servers list
+fft-sovd --server bench overview
+```
 
 ### Commands
 

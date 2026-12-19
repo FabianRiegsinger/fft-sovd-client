@@ -358,6 +358,46 @@ async fn config_set_get_show_use_the_settings_file() {
         run_cfg(&["get", "connection.timeoutSecs"]).await.unwrap(),
         "30\n"
     );
+
+    // Saved servers live in the same file and survive `config reset`.
+    let run_any = |args: &[&str]| {
+        let mut argv = vec!["fft-sovd"];
+        argv.extend_from_slice(args);
+        let cli = Cli::try_parse_from(argv).unwrap();
+        async move {
+            let mut out = Vec::new();
+            run(&cli, &mut out)
+                .await
+                .map(|()| String::from_utf8(out).unwrap())
+        }
+    };
+    assert_eq!(
+        run_any(&[
+            "servers",
+            "add",
+            "gw",
+            "http://10.0.0.5:7690/sovd",
+            "--token",
+            "s3",
+            "--upload-to",
+            "apps/ota_manager"
+        ])
+        .await
+        .unwrap(),
+        "Saved server gw: http://10.0.0.5:7690/sovd\n"
+    );
+    let list = run_any(&["servers", "list"]).await.unwrap();
+    assert!(
+        list.contains("gw    http://10.0.0.5:7690/sovd  (set)  apps/ota_manager"),
+        "{list}"
+    );
+    assert!(!list.contains("s3"), "tokens are never printed");
+    run_cfg(&["reset"]).await.unwrap();
+    assert!(run_any(&["servers", "ls"]).await.unwrap().contains("gw"));
+    assert!(run_any(&["--server", "nope", "info"]).await.is_err());
+    run_any(&["servers", "rm", "gw"]).await.unwrap();
+    assert!(run_any(&["servers", "rm", "gw"]).await.is_err());
+
     std::env::remove_var("FFT_SOVD_CONFIG");
     let _ = std::fs::remove_dir_all(dir);
 }

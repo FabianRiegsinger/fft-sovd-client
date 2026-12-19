@@ -16,9 +16,14 @@ pub struct ConnectionInfo {
     pub capabilities: serde_json::Value,
 }
 
-/// Client settings from the app settings: timeout and bearer token.
-fn builder(state: &AppState) -> SovdClientBuilder {
-    let c = state.settings().connection;
+/// Client settings from the app settings: timeout and bearer token (the
+/// saved server's own token when connecting to one).
+fn builder(state: &AppState, server: Option<&str>) -> SovdClientBuilder {
+    let settings = state.settings();
+    let settings = server
+        .and_then(|n| settings.for_server(n).ok())
+        .unwrap_or(settings);
+    let c = settings.connection;
     let b = SovdClient::builder().timeout(Duration::from_secs(c.timeout_secs.max(1)));
     match c.token.filter(|t| !t.is_empty()) {
         Some(t) => b.bearer_token(t),
@@ -28,24 +33,34 @@ fn builder(state: &AppState) -> SovdClientBuilder {
 
 /// Connects like the CLI does: `url` is the server root (e.g. `.../sovd`) and
 /// the SOVD version comes from its `version-info`. If that fails, `url` is
-/// taken as the versioned base URI itself (e.g. `.../sovd/v1`).
+/// taken as the versioned base URI itself (e.g. `.../sovd/v1`). With
+/// `server`, that saved server's token is used (`fft-sovd --server NAME`).
 #[tauri::command]
 pub async fn connect(
     state: State<'_, AppState>,
     base_url: String,
+    server: Option<String>,
 ) -> CommandResult<ConnectionInfo> {
-    let target = base_url.trim().to_owned();
+    let target = match &server {
+        Some(n) => format!("{} ({n})", base_url.trim()),
+        None => base_url.trim().to_owned(),
+    };
     state
-        .track("connect", &target, connect_inner(&state, base_url))
+        .track("connect", &target, connect_inner(&state, base_url, server))
         .await
 }
 
-async fn connect_inner(state: &AppState, base_url: String) -> CommandResult<ConnectionInfo> {
+async fn connect_inner(
+    state: &AppState,
+    base_url: String,
+    server: Option<String>,
+) -> CommandResult<ConnectionInfo> {
     let url = base_url.trim().trim_end_matches('/').to_owned();
-    let client = match SovdClient::discover(&url, builder(state)).await {
+    let server = server.as_deref();
+    let client = match SovdClient::discover(&url, builder(state, server)).await {
         Ok(c) => c,
         Err(discover_err) => {
-            let direct = builder(state).base_url(url.clone()).build()?;
+            let direct = builder(state, server).base_url(url.clone()).build()?;
             // Keep the discovery error if the direct URL does not work either:
             // it is usually the more telling one.
             if direct.version_info().await.is_err() {
@@ -63,7 +78,8 @@ async fn connect_inner(state: &AppState, base_url: String) -> CommandResult<Conn
     };
     state.set_client(Some(client)).await;
     let mut settings = state.settings();
-    if settings.connection.remember_last_url && settings.connection.url != url {
+    // A saved server is remembered by name; only remember typed URLs.
+    if server.is_none() && settings.connection.remember_last_url && settings.connection.url != url {
         settings.connection.url.clone_from(&url);
         // Not remembering the URL is no reason to fail the connection.
         let _ = settings.save();

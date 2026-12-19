@@ -25,6 +25,30 @@ export interface Settings {
   };
   logging: { enabled: boolean; path: string; details: boolean; cli: boolean };
   appearance: { theme: Theme; showDetails: boolean; autoReadValues: boolean };
+  /** Saved servers (`fft-sovd servers`). Missing fields use the settings above. */
+  servers: ServerProfile[];
+}
+
+export interface ServerProfile {
+  name: string;
+  url: string;
+  token?: string | null;
+  uploadTo?: string | null;
+  /** "" = vehicle level */
+  updatesOn?: string | null;
+}
+
+/** The saved server the app is connected through, if any. */
+export const active = $state<{ server: ServerProfile | null }>({ server: null });
+
+/** Flash targets as they apply now: the active server's, else the settings'. */
+export function flashTargets(): { uploadTo: string; updatesOn: string } {
+  const f = prefs.value?.flash;
+  const s = active.server;
+  return {
+    uploadTo: s?.uploadTo?.trim() || f?.uploadTo || "apps/update-example",
+    updatesOn: s?.updatesOn ?? f?.updatesOn ?? "",
+  };
 }
 
 interface SettingsInfo {
@@ -42,6 +66,7 @@ export const prefs = $state<{
 
 export async function loadSettings(): Promise<Settings> {
   const info = await invoke<SettingsInfo>("get_settings");
+  info.settings.servers ??= [];
   prefs.value = info.settings;
   prefs.path = info.path;
   prefs.defaultLogFile = info.defaultLogFile;
