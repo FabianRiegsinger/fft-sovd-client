@@ -20,6 +20,7 @@ use sovd_client::{DataQuery, EntityKind, EntityRef, FaultQuery, SovdClient};
 
 mod bulk;
 mod config;
+mod diff;
 mod docs;
 mod flash;
 mod log;
@@ -247,6 +248,17 @@ attach an ECU's state to a report, or to compare before and after flashing.",
         #[arg(long, short = 'o')]
         output: Option<PathBuf>,
     },
+    /// Compare two snapshots, or a saved snapshot with the entity now.
+    #[command(
+        long_about = "Show what changed between two snapshots (from `fft-sovd snapshot` or the \
+desktop app's Export button): software version, data values, faults (new, cleared or \
+changed) and offered collections. With only BEFORE, the entity it names is read from \
+the server now, so `snapshot` before flashing and `diff` after it shows what the flash \
+changed. The desktop app's Compare button does the same. Lines start with + (new), \
+- (gone) or ~ (changed). --exit-code exits 1 when anything differs, for scripts.",
+        after_help = "Examples:\n  fft-sovd snapshot bcm -o before.json\n  fft-sovd flash fw.bin -t bcm --upload-to apps/update-example\n  fft-sovd diff before.json\n\n  fft-sovd diff monday.json friday.json --json\n  fft-sovd diff golden.json --entity components/tcu --exit-code"
+    )]
+    Diff(DiffArgs),
     /// Read data resources: list them or read one value.
     #[command(subcommand)]
     Data(DataCmd),
@@ -524,6 +536,20 @@ pub enum UpdatesCmd {
         #[arg(long)]
         on: Option<EntityArg>,
     },
+}
+
+#[derive(Debug, Args)]
+pub struct DiffArgs {
+    /// The earlier snapshot (JSON file).
+    pub before: PathBuf,
+    /// The later snapshot. Default: read the entity from the server now.
+    pub after: Option<PathBuf>,
+    /// Entity to read now instead of the one BEFORE names.
+    #[arg(long, conflicts_with = "after")]
+    pub entity: Option<EntityArg>,
+    /// Exit with status 1 when the snapshots differ.
+    #[arg(long)]
+    pub exit_code: bool,
 }
 
 #[derive(Debug, Subcommand)]
@@ -817,6 +843,9 @@ pub async fn run(cli: &Cli, out: &mut impl Write) -> Result<(), CliError> {
         Command::Config(cmd) => return config::run(cmd, cli.json, out),
         Command::Log(cmd) => return log::run(cli, cmd, out).await,
         Command::Completions { shell } => return docs::completions(*shell, out),
+        Command::Diff(args) if args.after.is_some() => {
+            return diff::run(None, args, cli.json, out).await;
+        }
         Command::Man { dir } => return docs::man(dir.as_deref(), out),
         _ => {}
     }
@@ -917,6 +946,7 @@ impl Command {
             Self::Log(_) => ("log", String::new()),
             Self::Completions { .. } => ("completions", String::new()),
             Self::Man { .. } => ("man", String::new()),
+            Self::Diff(d) => ("diff", d.before.display().to_string()),
             Self::Snapshot { entity, .. } => ("snapshot", path(&entity.0)),
             Self::Operations(o) => match o {
                 OperationsCmd::List { entity } => ("operations list", path(&entity.0)),
@@ -1060,6 +1090,7 @@ async fn run_command(
         Command::Log(cmd) => log::run(cli, cmd, out).await?,
         Command::Completions { shell } => docs::completions(*shell, out)?,
         Command::Man { dir } => docs::man(dir.as_deref(), out)?,
+        Command::Diff(args) => diff::run(Some(&client), args, json, out).await?,
         Command::Snapshot { entity, output } => {
             run_snapshot(&client, &entity.0, output.as_deref(), json, out).await?;
         }

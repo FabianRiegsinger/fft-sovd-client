@@ -108,6 +108,7 @@ Entities are written as `kind/id[/sub...]`, with kind `components`, `apps`,
 | `fft-sovd operations status|stop ENTITY ID EXEC` | Follow or stop an asynchronous run |
 | `fft-sovd flash PACKAGE -t TARGET [--upload-to ENTITY] [...]` | Upload, register, prepare and execute an update |
 | `fft-sovd snapshot COMPONENT [-o FILE\|DIR]` | Everything about one entity (offers, software version, all data values, faults) as one JSON document; the app's Export button writes the same |
+| `fft-sovd diff BEFORE [AFTER] [--entity ENTITY] [--exit-code]` | What changed between two snapshots, or since BEFORE (read the entity now): software version, data values, faults, offers. The app's Compare button does the same |
 | `fft-sovd bulk-data list\|download\|upload\|delete [--on ENTITY]` | Files an entity stores (uploaded packages, logs) by category; `delete CATEGORY --all` cleans up old uploads. The app's Files section does the same |
 | `fft-sovd updates list\|show ID\|delete ID...\|prune [--on ENTITY]` | Updates registered on the server; `prune` deletes completed and failed ones |
 | `fft-sovd config show\|get\|set\|reset\|path` | Settings shared with the desktop app |

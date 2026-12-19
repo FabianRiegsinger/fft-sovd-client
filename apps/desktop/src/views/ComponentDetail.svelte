@@ -10,6 +10,8 @@
   import { prefs } from "../lib/settings.svelte";
   import Operations from "./Operations.svelte";
   import BulkData from "./BulkData.svelte";
+  import DiffCard from "./DiffCard.svelte";
+  import type { SnapshotDiff } from "../lib/api";
 
   // Resource collections as the server names them in an entity's body.
   const COLLECTIONS = [
@@ -167,6 +169,31 @@
     }
   }
 
+  // Compare with a saved snapshot (fft-sovd diff FILE).
+  let comparison = $state<{ diff: SnapshotDiff; file: string; of: string } | null>(null);
+  let comparing = $state(false);
+  async function compareSnapshot() {
+    const ref = selectedRef();
+    if (!ref) return;
+    const { open } = await import("@tauri-apps/plugin-dialog");
+    const path = await open({
+      title: "Compare with a snapshot",
+      multiple: false,
+      directory: false,
+      filters: [{ name: "Snapshot", extensions: ["json"] }],
+    });
+    if (typeof path !== "string") return;
+    comparing = true;
+    try {
+      const diff = await api.compareSnapshot(ref, path);
+      comparison = { diff, file: path, of: vehicle.selected ?? "" };
+    } catch (e) {
+      error = errorText(e);
+    } finally {
+      comparing = false;
+    }
+  }
+
   async function toggleFault(code: string) {
     openFault = openFault === code ? null : code;
     const ref = selectedRef();
@@ -221,6 +248,9 @@
           <p class="mono muted">{PLURAL[kind]}/{vehicle.selected}</p>
         </div>
         <div class="head-actions">
+          <button onclick={compareSnapshot} disabled={loading || comparing || !details} title="What changed since a saved snapshot, e.g. before flashing (fft-sovd diff FILE)">
+            {comparing ? "Comparing…" : "Compare…"}
+          </button>
           <button onclick={exportSnapshot} disabled={loading || !details} title="Save offers, software version, all data values and faults as JSON (fft-sovd snapshot)">
             {exported ? "Saved" : "Export"}
           </button>
@@ -257,6 +287,10 @@
       {/if}
       {#if error}<p class="error">{error}</p>{/if}
     </div>
+
+    {#if comparison && comparison.of === vehicle.selected}
+      <DiffCard diff={comparison.diff} file={comparison.file} onclose={() => (comparison = null)} />
+    {/if}
 
     {#if hasData || loading}
     <div class="card">

@@ -489,3 +489,52 @@ async fn bulk_data_list_and_delete() {
         "Deleted updates/fw.bin\n"
     );
 }
+
+#[tokio::test]
+async fn diff_compares_two_snapshot_files() {
+    let dir = std::env::temp_dir().join(format!("fft-sovd-diff-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let snap = |sw: &str, faults: serde_json::Value| {
+        json!({
+            "takenAt": "2026-12-19T08:00:00.000Z", "entity": "components/bcm",
+            "capabilities": { "id": "bcm", "data": "/d" }, "swVersion": sw,
+            "data": [{ "id": "sw.version", "name": "Software Version", "category": "identData", "value": sw }],
+            "faults": faults
+        })
+    };
+    let a = dir.join("a.json");
+    let b = dir.join("b.json");
+    std::fs::write(
+        &a,
+        snap("1.0", json!([{ "code": "B1", "fault_name": "Door" }])).to_string(),
+    )
+    .unwrap();
+    std::fs::write(&b, snap("1.1", json!([])).to_string()).unwrap();
+    let run_diff = |extra: &[&str]| {
+        let mut argv = vec![
+            "fft-sovd".to_owned(),
+            "--no-config".to_owned(),
+            "diff".to_owned(),
+            a.display().to_string(),
+            b.display().to_string(),
+        ];
+        argv.extend(extra.iter().map(|s| (*s).to_owned()));
+        let cli = Cli::try_parse_from(argv).unwrap();
+        async move {
+            let mut out = Vec::new();
+            let r = run(&cli, &mut out).await;
+            (r.is_ok(), String::from_utf8(out).unwrap())
+        }
+    };
+    let (ok, text) = run_diff(&[]).await;
+    assert!(ok);
+    assert!(text.contains("~ software   1.0 -> 1.1"), "{text}");
+    assert!(text.contains("- fault    B1 (Door)"), "{text}");
+    assert!(text.ends_with("3 differences\n"), "{text}");
+    let (ok, _) = run_diff(&["--exit-code"]).await;
+    assert!(!ok, "--exit-code fails when snapshots differ");
+    let (_, j) = run_diff(&["--json"]).await;
+    let v: serde_json::Value = serde_json::from_str(&j).unwrap();
+    assert_eq!(v["faults"][0]["change"], "removed");
+    let _ = std::fs::remove_dir_all(dir);
+}
