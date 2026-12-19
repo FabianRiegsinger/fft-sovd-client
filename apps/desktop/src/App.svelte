@@ -1,87 +1,151 @@
 <script lang="ts">
-  import { nav } from "./lib/nav";
-  import { connection } from "./lib/connection.svelte";
+  // One window: server bar on top; when connected, components on the left,
+  // the selected component in the middle and flashing on the right.
+  import { api, errorText } from "./lib/api";
+  import { connection, host, loadComponents, vehicle } from "./lib/connection.svelte";
+  import ComponentList from "./views/ComponentList.svelte";
+  import ComponentDetail from "./views/ComponentDetail.svelte";
+  import Flash from "./views/Flash.svelte";
 
-  let activeId = $state("connect");
-  const active = $derived(nav.find((n) => n.id === activeId) ?? nav[0]);
+  const URL_KEY = "fft.lastUrl";
+  let url = $state(localStorage.getItem(URL_KEY) ?? "http://127.0.0.1:7690/sovd");
+  let busy = $state(false);
+  let error = $state<string | null>(null);
+
   const connected = $derived(connection.info !== null);
-  const sections = $derived([...new Set(nav.map((n) => n.section))]);
-  const host = $derived.by(() => {
-    const url = connection.info?.base_url;
-    if (!url) return null;
-    try {
-      return new URL(url).host;
-    } catch {
-      return url;
-    }
+  const sovd = $derived.by(() => {
+    const info = connection.info?.version_info as
+      | { sovd_info?: { version?: string; vendor_info?: { name?: string; version?: string } }[] }
+      | undefined;
+    const list = info?.sovd_info ?? [];
+    const base = (connection.info?.base_url ?? "").replace(/\/$/, "");
+    // The version the client picked, else the newest listed.
+    return (
+      list.find((v) => (v as { base_uri?: string }).base_uri?.replace(/\/$/, "") === base) ??
+      list[list.length - 1] ??
+      null
+    );
   });
+  const vendor = $derived(
+    [sovd?.vendor_info?.name, sovd?.vendor_info?.version].filter(Boolean).join(" ") || null,
+  );
+  const offers = $derived(
+    Object.entries(connection.info?.capabilities ?? {})
+      .filter(([k, v]) => typeof v === "string" && !["id", "name", "translation_id"].includes(k))
+      .map(([k]) => k.replace("_", "-")),
+  );
+
+  async function connect(e?: SubmitEvent) {
+    e?.preventDefault();
+    busy = true;
+    error = null;
+    try {
+      connection.info = await api.connect(url.trim());
+      localStorage.setItem(URL_KEY, url.trim());
+      loadComponents();
+    } catch (err) {
+      error = errorText(err);
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function disconnect() {
+    await api.disconnect();
+    connection.info = null;
+    vehicle.components = [];
+    vehicle.selected = null;
+  }
 </script>
 
-<div class="shell">
-  <aside class="glass">
+<div class="shell" class:offline={!connected}>
+  <header class="topbar glass">
     <div class="brand">
       <span class="logo" aria-hidden="true">
         <svg viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z" /></svg>
       </span>
       <div>
         <div class="brand-name">fft-sovd-client</div>
-        <div class="brand-sub">SOVD flashing</div>
+        <div class="brand-sub">SOVD diagnostics &amp; flashing</div>
       </div>
     </div>
 
-    <nav>
-      {#each sections as section}
-        <div class="section">{section}</div>
-        {#each nav.filter((n) => n.section === section) as item (item.id)}
-          <button
-            class:active={item.id === activeId}
-            disabled={item.needsConnection && !connected}
-            onclick={() => (activeId = item.id)}
-          >
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d={item.icon} /></svg>
-            {item.label}
-          </button>
-        {/each}
-      {/each}
-    </nav>
+    {#if connected && connection.info}
+      <div class="server">
+        <span class="dot on"></span>
+        <div class="stat">
+          <div class="stat-label">Server</div>
+          <div class="stat-value mono" title={connection.info.base_url}>{host(connection.info.base_url)}</div>
+        </div>
+        <div class="stat">
+          <div class="stat-label">SOVD</div>
+          <div class="stat-value">{sovd?.version ?? "?"}</div>
+        </div>
+        {#if vendor}
+          <div class="stat">
+            <div class="stat-label">Vendor</div>
+            <div class="stat-value">{vendor}</div>
+          </div>
+        {/if}
+        <div class="stat">
+          <div class="stat-label">Components</div>
+          <div class="stat-value">{vehicle.loading ? "…" : vehicle.components.length}</div>
+        </div>
+        <div class="stat wide">
+          <div class="stat-label">Offers</div>
+          <div class="stat-value small">{offers.join(" · ") || "–"}</div>
+        </div>
+      </div>
+      <button onclick={disconnect}>Disconnect</button>
+    {:else}
+      <div class="server"><span class="dot"></span><span class="muted">Not connected</span></div>
+    {/if}
+  </header>
 
-    <div class="status" title={connection.info?.base_url ?? "Not connected"}>
-      <span class="dot" class:on={connected}></span>
-      <div class="status-text">
-        <div class="status-title">{connected ? "Connected" : "Offline"}</div>
-        <div class="truncate">{host ?? "No server selected"}</div>
-      </div>
-    </div>
-  </aside>
-
-  <main>
-    <header class="topbar">
-      <div>
-        <h1>{active.label}</h1>
-        <p class="muted">{active.description}</p>
-      </div>
-      <div class="pill glass" title={connection.info?.base_url ?? "Not connected"}>
-        <span class="dot" class:on={connected}></span>
-        <span class="truncate">{host ?? "Not connected"}</span>
-      </div>
-    </header>
-    <active.view />
-  </main>
+  {#if connected}
+    <aside class="col list"><ComponentList /></aside>
+    <section class="col detail"><ComponentDetail /></section>
+    <section class="col flash"><Flash /></section>
+  {:else}
+    <section class="welcome">
+      <form class="card" onsubmit={connect}>
+        <h2>Connect to a SOVD server</h2>
+        <p class="muted">
+          Enter the server root, e.g. <span class="mono">http://host:7690/sovd</span>. The SOVD
+          version is read from its <span class="mono">version-info</span>; a versioned address such
+          as <span class="mono">…/sovd/v1</span> works too.
+        </p>
+        <div class="row">
+          <input bind:value={url} placeholder="http://127.0.0.1:7690/sovd" spellcheck="false" aria-label="Server URL" />
+          <button class="primary" disabled={busy || !url.trim()}>{busy ? "Connecting…" : "Connect"}</button>
+        </div>
+        {#if error}<p class="error">{error}</p>{/if}
+        <p class="hint muted">
+          No server at hand? Run <span class="mono">server/start.sh</span> from the repository for a local
+          test server with flashable demo ECUs.
+        </p>
+      </form>
+    </section>
+  {/if}
 </div>
 
 <style>
-  .shell { display: grid; grid-template-columns: 236px 1fr; gap: 0; height: 100%; }
-
-  aside {
-    display: flex;
-    flex-direction: column;
-    gap: 20px;
-    margin: 12px 0 12px 12px;
-    padding: 18px 12px 12px;
-    border-radius: 22px;
+  .shell {
+    height: 100%;
+    display: grid;
+    grid-template-columns: minmax(230px, 270px) minmax(380px, 1fr) minmax(360px, 440px);
+    grid-template-rows: auto minmax(0, 1fr);
+    gap: 12px;
+    padding: 12px;
   }
+  .shell.offline { grid-template-columns: 1fr; }
 
-  .brand { display: flex; align-items: center; gap: 10px; padding: 0 6px; }
+  .topbar {
+    grid-column: 1 / -1;
+    display: flex; align-items: center; gap: 20px;
+    padding: 10px 14px 10px 16px; border-radius: 20px;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; flex: none; }
   .logo {
     display: grid; place-items: center; flex: none;
     width: 34px; height: 34px; border-radius: 10px;
@@ -92,49 +156,31 @@
   .brand-name { font-weight: 650; font-size: 14px; letter-spacing: -0.01em; }
   .brand-sub { font-size: 11.5px; color: var(--text-muted); }
 
-  nav { display: flex; flex-direction: column; gap: 3px; flex: 1; }
-  .section {
-    font-size: 11.5px; font-weight: 500; color: var(--text-muted);
-    padding: 12px 10px 4px;
+  .server {
+    flex: 1; min-width: 0; display: flex; align-items: center; gap: 22px;
+    padding-left: 20px; border-left: 1px solid var(--border);
   }
-  .section:first-child { padding-top: 0; }
-  nav button {
-    display: flex; align-items: center; gap: 10px;
-    border: 1px solid transparent; background: transparent; box-shadow: none;
-    text-align: left; color: var(--text-muted);
-    padding: 8px 12px; border-radius: 12px;
-  }
-  nav button:hover:not(:disabled) { color: var(--text); background: var(--surface-2); box-shadow: none; }
-  nav button.active {
-    background: var(--glass-strong); color: var(--text); font-weight: 600;
-    border-color: var(--glass-border);
-    box-shadow: 0 4px 12px -6px rgb(60 40 20 / 0.25);
-  }
-  nav button.active svg { color: var(--accent); }
-  nav svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-
-  .status {
-    display: flex; align-items: center; gap: 10px;
-    padding: 10px 12px; border-radius: 14px;
-    background: var(--surface-2); border: 1px solid var(--glass-border);
-    font-size: 12px; color: var(--text-muted);
-  }
-  .status-text { min-width: 0; }
-  .status-title { color: var(--text); font-weight: 600; }
-  .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .stat { min-width: 0; }
+  .stat.wide { flex: 1; }
+  .stat-label { font-size: 11px; color: var(--text-muted); }
+  .stat-value { font-weight: 600; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .stat-value.small { font-weight: 500; font-size: 12.5px; }
   .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--text-muted); opacity: 0.6; }
   .dot.on { background: var(--ok); opacity: 1; box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 25%, transparent); }
 
-  main { overflow: auto; padding: 28px 36px 40px; }
+  .col { min-height: 0; min-width: 0; overflow: auto; }
 
-  .topbar {
-    display: flex; justify-content: space-between; align-items: flex-start; gap: 16px;
-    margin-bottom: 24px;
-  }
-  .topbar p { margin: 4px 0 0; }
-  .pill {
-    display: flex; align-items: center; gap: 8px;
-    max-width: 280px; padding: 7px 14px 7px 12px;
-    border-radius: 999px; font-size: 12.5px; font-weight: 500;
+  .welcome { display: grid; place-items: center; }
+  .welcome form { width: min(620px, 100%); display: flex; flex-direction: column; gap: 12px; }
+  .welcome p { margin: 0; }
+  .row { display: flex; gap: 10px; }
+  .row input { flex: 1; height: 42px; }
+  .row button { height: 42px; padding: 0 22px; }
+  .hint { font-size: 12.5px; }
+
+  @media (max-width: 1180px) {
+    .shell { grid-template-columns: minmax(220px, 250px) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; }
+    .flash { grid-column: 2; }
+    .shell { overflow: auto; }
   }
 </style>

@@ -1,4 +1,4 @@
-//! `fft-sovd flash`: the same flow as the desktop Flash screen
+//! `fft-sovd flash`: the same flow as the desktop Flash panel
 //! ([`sovd_client::flash::run_flash`]), with progress printed as lines.
 
 use std::io::Write;

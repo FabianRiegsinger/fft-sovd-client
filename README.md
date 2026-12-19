@@ -229,4 +229,8 @@ artifacts; pushing a `v*` tag attaches them to a GitHub release.
   return `Result<T, CommandError>`; the error reaches the frontend as `{ kind, message }`.
 - Progress for long-running work is sent as events named `sovd://<area>/<event>`.
 - Frontend calls go through the typed wrappers in `src/lib/api.ts`.
-- A new screen is `src/views/<Name>.svelte` plus one entry in `src/lib/nav.ts`.
+- The app is one window (`src/App.svelte`): server bar on top, then three panels:
+  components (`views/ComponentList.svelte`), the selected component's details,
+  data and faults (`views/ComponentDetail.svelte`) and flashing (`views/Flash.svelte`).
+  Shared state (connection, components, selection) is in `src/lib/connection.svelte.ts`.
+- Every app feature has a CLI twin; `src/lib/api.ts` names it next to each call.

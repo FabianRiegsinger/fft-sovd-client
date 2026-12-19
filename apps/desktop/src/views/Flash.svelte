@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
-  import { api, errorText, type Component } from "../lib/api";
+  import { api, errorText } from "../lib/api";
+  import { refreshSummary, vehicle } from "../lib/connection.svelte";
   import {
     formatBytes,
     isFinal,
@@ -23,9 +24,12 @@
   let category = $state("updates");
   let updateId = $state("");
 
-  // Offer the server's components as targets; typing any id still works.
-  let components = $state<Component[]>([]);
-  api.listComponents().then((c) => (components = c)).catch(() => {});
+  // The target follows the component selected on the left (not mid-run);
+  // typing any id still works.
+  $effect(() => {
+    const sel = vehicle.selected;
+    if (sel && !running) targetEntity = sel;
+  });
 
   // Installed software version of the target, read from its `sw.version`.
   // undefined = not known yet, null = the ECU does not report one.
@@ -86,6 +90,11 @@
       if (isFinal(e.stage)) {
         cancelling = false;
         readVersionAfter();
+        if (flashed) {
+          const t = flashed.target;
+          refreshSummary(t);
+          if (vehicle.selected === t) vehicle.revision++;
+        }
       }
       const text = e.message ?? e.stage;
       const last = log[log.length - 1];
@@ -150,6 +159,7 @@
 
 <section class="flash">
   <div class="card">
+    <h2>Flash</h2>
     <div class="field">
       <span class="label">Package</span>
       <div class="file" class:empty={!packagePath}>
@@ -168,7 +178,7 @@
         <span class="label">Target ECU</span>
         <input placeholder="Component id, e.g. ecu1" list="flash-components" bind:value={targetEntity} disabled={running} />
         <datalist id="flash-components">
-          {#each components as c}<option value={c.id}>{c.name}</option>{/each}
+          {#each vehicle.components as c}<option value={c.id}>{c.name}</option>{/each}
         </datalist>
         <span class="hint">
           {#if installedVersion}Installed software <code>{installedVersion}</code>{:else}&nbsp;{/if}
@@ -291,7 +301,7 @@
         </ul>
       {/if}
 
-      <details class="log">
+      <details class="log" open>
         <summary>Activity ({log.length})</summary>
         <ul>
           {#each log as entry}
@@ -315,18 +325,18 @@
     --c-ok: var(--ok);
     --c-bad: var(--danger);
     --c-soft: var(--surface-2);
-    max-width: 780px;
     color: var(--c-fg);
     display: flex;
     flex-direction: column;
     gap: 16px;
   }
 
-  .card { display: flex; flex-direction: column; gap: 18px; }
+  .card { display: flex; flex-direction: column; gap: 16px; padding: 18px 20px; }
   /* The night card swaps the palette; re-read it here. */
   .progress { gap: 16px; --c-fg: var(--text); --c-muted: var(--text-muted); --c-soft: var(--surface-2); }
   .progress > * { position: relative; z-index: 1; }
   .row { display: flex; gap: 16px; flex-wrap: wrap; align-items: flex-end; }
+  .row > .field { flex: 1 1 100%; }
   .grow { flex: 1 1 180px; }
   .field { display: flex; flex-direction: column; gap: 6px; }
   .label { font-size: 12.5px; font-weight: 500; color: var(--c-muted); }
@@ -348,11 +358,11 @@
   .actions button, .file button { height: 40px; padding: 0 20px; }
 
   .segmented {
-    display: inline-flex; padding: 3px; border-radius: 999px;
+    display: flex; padding: 3px; border-radius: 999px;
     background: var(--c-soft); border: 1px solid var(--glass-border);
   }
   .segmented button {
-    border: 0; height: 32px; padding: 0 14px; background: transparent; box-shadow: none;
+    flex: 1; white-space: nowrap; border: 0; height: 32px; padding: 0 14px; background: transparent; box-shadow: none;
     color: var(--c-muted); border-radius: 999px;
   }
   .segmented button:hover:not(:disabled) { background: transparent; box-shadow: none; color: var(--c-fg); }
@@ -432,7 +442,7 @@
   .ver-note { color: var(--c-muted); font-size: 12px; }
 
   .entities { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
-  .entities li { display: grid; grid-template-columns: 120px 1fr 80px; align-items: center; gap: 12px; font-size: 13px; }
+  .entities li { display: grid; grid-template-columns: 90px 1fr 70px; align-items: center; gap: 12px; font-size: 13px; }
   .ent-name { font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
   .ent-status { text-align: right; color: var(--c-muted); font-variant-numeric: tabular-nums; }
   .mini-bar { height: 6px; background: rgb(255 255 255 / 0.08); border-radius: 999px; overflow: hidden; }
@@ -442,7 +452,7 @@
 
   /* Activity, drawn as a timeline */
   .log summary { cursor: pointer; font-size: 13px; color: var(--c-muted); }
-  .log ul { list-style: none; margin: 10px 0 0; padding: 0 0 0 4px; max-height: 200px; overflow: auto; font-size: 12.5px; }
+  .log ul { list-style: none; margin: 10px 0 0; padding: 0 0 0 4px; max-height: 320px; overflow: auto; font-size: 12.5px; }
   .log li { display: grid; grid-template-columns: 14px 1fr auto; gap: 10px; align-items: start; padding: 0 0 10px; position: relative; }
   .log li:not(:last-child)::before {
     content: ""; position: absolute; left: 4px; top: 12px; bottom: -2px; width: 1px; background: var(--border);
