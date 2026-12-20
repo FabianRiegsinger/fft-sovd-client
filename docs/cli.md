@@ -50,6 +50,9 @@ fft-sovd completions powershell | Out-String | Invoke-Expression   # in $PROFILE
 | `--no-discover` | | off | Treat `--url` as the versioned base URI (e.g. `.../sovd/v1`) |
 | `--token` | `FFT_SOVD_TOKEN` | `connection.token` setting | Bearer token sent with every request |
 | `--timeout` | | `connection.timeoutSecs` setting, else `30` | Request timeout in seconds |
+| `--ca-cert PEM` | `FFT_SOVD_CA_CERT` | `connection.caCert` setting | Extra CA certificates to trust (private PKI); `connection.customCaOnly` trusts only these |
+| `--client-cert PEM` | `FFT_SOVD_CLIENT_CERT` | `connection.clientCert` setting | Client certificate for mutual TLS; may hold the key too |
+| `--client-key PEM` | `FFT_SOVD_CLIENT_KEY` | `connection.clientKey` setting | Private key for `--client-cert` |
 | `--json` | | off | Print JSON instead of tables |
 | `-v`, `--verbose` | | off | More output (for `flash`: requests, hashes, status changes, timings) |
 | `--log-file [PATH]` | `FFT_SOVD_LOG_FILE` | off | Append to the activity log (see below) |
@@ -68,6 +71,11 @@ fft-sovd servers add mock http://127.0.0.1:7690/sovd --upload-to apps/ota_manage
 fft-sovd servers list
 fft-sovd --server bench overview
 ```
+
+A saved server can carry its own certificates (`fft-sovd servers add gw
+https://gw:7690/sovd --ca-cert gw-ca.pem --client-cert me.pem --client-key me.key`).
+Sending a token over plain `http` to another machine prints a warning; the
+app shows `⚠ http` next to the server.
 
 ## Commands
 
@@ -373,7 +381,19 @@ fft-sovd log show --json | jq -r 'select(.category=="profile") | .text'
 
 ## Exit codes and output
 
-- Exit code `0` on success, `1` on any error. Errors go to stderr as `error: ...`.
+- Errors go to stderr as `error: ...`. Exit codes:
+
+  | Code | Meaning |
+  | --- | --- |
+  | `0` | Success |
+  | `1` | Other errors (output, `diff` found differences, some files not deleted) |
+  | `2` | Bad arguments, settings, plan, certificate or package files (also invalid Intel HEX, unconfirmed guessed blocks) |
+  | `3` | The server could not be reached or stopped answering (timeouts, connection errors, lost contact while flashing) |
+  | `4` | The server answered with an error (4xx/5xx, unexpected response, update id taken) |
+  | `5` | A flash, batch step or operation ran and failed (failed phase, phase timeout, missing status, package changed) |
+  | `6` | The flash completed but `sw.version` shows it did not take (`--expect-version`, `--require-version-change`) |
+  | `130` | Stopped with Ctrl-C (during `execute` the ECU may still be flashing) |
+
 - Tables go to stdout. With `--json`, stdout carries only JSON (pretty-printed
   for queries, one object per line for `flash`), so it can be piped into `jq`
   or parsed by another program.

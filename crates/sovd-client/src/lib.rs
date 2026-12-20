@@ -28,6 +28,7 @@ pub mod intel_hex;
 pub mod models;
 pub mod operations;
 mod query;
+pub mod tls;
 pub mod updates;
 
 pub use client::{SovdClient, SovdClientBuilder};

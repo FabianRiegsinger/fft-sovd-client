@@ -168,8 +168,14 @@ pub async fn run_plans(
     printed?;
     if report.ok() {
         Ok(())
+    } else if report.count(StepStatus::Cancelled) > 0 {
+        Err(CliError::Cancelled(format!(
+            "stopped; {} of {} steps completed",
+            report.count(StepStatus::Completed),
+            report.steps.len()
+        )))
     } else {
-        Err(CliError::Failed(format!(
+        Err(CliError::StepsFailed(format!(
             "{} of {} steps did not complete",
             report
                 .steps

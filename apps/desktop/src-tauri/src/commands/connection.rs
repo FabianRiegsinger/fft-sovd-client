@@ -13,6 +13,8 @@ pub struct ConnectionInfo {
     pub base_url: String,
     /// Raw `version-info` body (ISO 17978-3 §7.4).
     pub version_info: serde_json::Value,
+    /// The bearer token travels unencrypted (plain http to another host).
+    pub token_in_clear: bool,
     /// What the top-level resource offers (components, apps, updates, ...).
     pub capabilities: serde_json::Value,
 }
@@ -24,8 +26,14 @@ fn builder(state: &AppState, server: Option<&str>) -> CommandResult<SovdClientBu
     let settings = server
         .and_then(|n| settings.for_server(n).ok())
         .unwrap_or(settings);
+    let tls = settings
+        .tls()
+        .map_err(|e| CommandError::Sovd(e.to_string()))?;
     let c = settings.connection;
-    let b = SovdClient::builder().timeout(Duration::from_secs(c.timeout_secs.max(1)));
+    let mut b = SovdClient::builder().timeout(Duration::from_secs(c.timeout_secs.max(1)));
+    if !tls.is_default() {
+        b = b.http_client(tls.http_client()?);
+    }
     Ok(match c.token.filter(|t| !t.is_empty()) {
         Some(t) => b.bearer_token(
             fft_core::secrets::resolve(&t)
@@ -75,7 +83,13 @@ async fn connect_inner(
     };
     let info = client.version_info().await.ok();
     let caps = client.server_capabilities().await.ok();
+    let has_token = {
+        let s = state.settings();
+        let s = server.and_then(|n| s.for_server(n).ok()).unwrap_or(s);
+        s.connection.token.is_some_and(|t| !t.is_empty())
+    };
     let result = ConnectionInfo {
+        token_in_clear: sovd_client::tls::token_in_clear(client.base_url().as_str(), has_token),
         base_url: client.base_url().to_string(),
         version_info: serde_json::to_value(info).unwrap_or_default(),
         capabilities: serde_json::to_value(caps).unwrap_or_default(),

@@ -22,6 +22,7 @@ tokio-util = { version = "0.7", features = ["io"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
 axum = "0.8"
 wiremock = "0.6"
+rcgen = "0.14"
 
 [lints]
 workspace = true

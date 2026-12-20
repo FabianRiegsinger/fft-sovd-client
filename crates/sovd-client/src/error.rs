@@ -29,6 +29,10 @@ pub enum Error {
     #[error("request timed out after {0:?}")]
     Timeout(Duration),
 
+    /// TLS settings that cannot be used (unreadable or invalid PEM).
+    #[error("TLS: {0}")]
+    Tls(String),
+
     /// Connection, TLS or other transport failure.
     #[error("transport error: {0}")]
     Transport(#[source] reqwest::Error),

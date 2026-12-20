@@ -10,6 +10,8 @@ export type CommandError =
 export interface ConnectionInfo {
   base_url: string;
   version_info: unknown;
+  /** The token is sent over plain http to another machine. */
+  token_in_clear: boolean;
   capabilities: Record<string, unknown> | null;
 }
 

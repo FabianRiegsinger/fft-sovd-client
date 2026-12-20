@@ -15,6 +15,10 @@ export interface Settings {
     token: string | null;
     /** Move tokens into the macOS Keychain / Linux keyring when saving. */
     keyring: boolean;
+    caCert: string;
+    clientCert: string;
+    clientKey: string;
+    customCaOnly: boolean;
   };
   flash: {
     uploadTo: string;
@@ -51,6 +55,9 @@ export interface ServerProfile {
   uploadTo?: string | null;
   /** "" = vehicle level */
   updatesOn?: string | null;
+  caCert?: string | null;
+  clientCert?: string | null;
+  clientKey?: string | null;
 }
 
 /** The saved server the app is connected through, if any. */
