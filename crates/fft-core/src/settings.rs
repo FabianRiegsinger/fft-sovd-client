@@ -49,10 +49,20 @@ pub struct ServerProfile {
     /// Overrides `flash.updatesOn`; `""` means vehicle level.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub updates_on: Option<String>,
+    /// Overrides `connection.caCert`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ca_cert: Option<String>,
+    /// Overrides `connection.clientCert`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client_cert: Option<String>,
+    /// Overrides `connection.clientKey`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client_key: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
+#[allow(clippy::struct_excessive_bools, reason = "independent switches")]
 pub struct ConnectionSettings {
     /// Server root (or versioned base URI) the app offers and the CLI uses.
     pub url: String,
@@ -68,6 +78,14 @@ pub struct ConnectionSettings {
     pub token: Option<String>,
     /// Keep tokens in the macOS Keychain / Linux keyring / Windows Credential Manager instead of this file.
     pub keyring: bool,
+    /// PEM file with extra CA certificates to trust (private PKI).
+    pub ca_cert: String,
+    /// PEM file with the client certificate for mutual TLS (may hold the key).
+    pub client_cert: String,
+    /// PEM file with the client certificate's private key.
+    pub client_key: String,
+    /// Trust only `caCert`, not the built-in roots.
+    pub custom_ca_only: bool,
 }
 
 impl Default for ConnectionSettings {
@@ -79,6 +97,10 @@ impl Default for ConnectionSettings {
             timeout_secs: 30,
             token: None,
             keyring: true,
+            ca_cert: String::new(),
+            client_cert: String::new(),
+            client_key: String::new(),
+            custom_ca_only: false,
         }
     }
 }
@@ -431,7 +453,31 @@ impl Settings {
         if let Some(u) = &p.updates_on {
             s.flash.updates_on.clone_from(u);
         }
+        for (own, general) in [
+            (&p.ca_cert, &mut s.connection.ca_cert),
+            (&p.client_cert, &mut s.connection.client_cert),
+            (&p.client_key, &mut s.connection.client_key),
+        ] {
+            if let Some(v) = own.as_ref().filter(|v| !v.trim().is_empty()) {
+                general.clone_from(v);
+            }
+        }
         Ok(s)
+    }
+
+    /// TLS options from `connection.caCert`, `clientCert`, `clientKey` and
+    /// `customCaOnly`.
+    ///
+    /// # Errors
+    /// A file that cannot be read, or `customCaOnly` without a CA.
+    pub fn tls(&self) -> Result<sovd_client::tls::TlsOptions, sovd_client::Error> {
+        let c = &self.connection;
+        sovd_client::tls::TlsOptions::from_files(
+            &c.ca_cert,
+            &c.client_cert,
+            &c.client_key,
+            c.custom_ca_only,
+        )
     }
 
     /// Every key as `section.key` with its current value, in file order.
@@ -515,6 +561,8 @@ mod tests {
             token: Some("t0k".into()),
             upload_to: Some("apps/ota_manager".into()),
             updates_on: Some("apps/ota_manager".into()),
+            ca_cert: Some("/pki/gw-ca.pem".into()),
+            ..ServerProfile::default()
         });
         s.upsert_server(ServerProfile {
             name: "local".into(),
@@ -527,6 +575,7 @@ mod tests {
         assert_eq!(g.connection.token.as_deref(), Some("t0k"));
         assert_eq!(g.flash.upload_to, "apps/ota_manager");
         assert_eq!(g.flash.updates_on, "apps/ota_manager");
+        assert_eq!(g.connection.ca_cert, "/pki/gw-ca.pem");
         let l = s.for_server("local").unwrap();
         assert_eq!(l.flash.upload_to, FlashSettings::default().upload_to);
         assert!(matches!(

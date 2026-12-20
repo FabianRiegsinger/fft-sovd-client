@@ -106,6 +106,9 @@ pub fn servers(cmd: &ServersCmd, json: bool, out: &mut impl Write) -> Result<(),
             token,
             upload_to,
             updates_on,
+            ca_cert,
+            client_cert,
+            client_key,
         } => {
             if name.trim().is_empty() {
                 return Err(CliError::Usage("the server needs a name".into()));
@@ -117,6 +120,9 @@ pub fn servers(cmd: &ServersCmd, json: bool, out: &mut impl Write) -> Result<(),
                 token: token.clone().filter(|t| !t.is_empty()),
                 upload_to: upload_to.as_ref().map(|e| e.0.segments().join("/")),
                 updates_on: updates_on.clone(),
+                ca_cert: ca_cert.clone(),
+                client_cert: client_cert.clone(),
+                client_key: client_key.clone(),
             });
             save(&mut s, &path)?;
             writeln!(

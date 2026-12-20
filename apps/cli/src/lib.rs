@@ -153,6 +153,18 @@ pub struct Connection {
     /// Request timeout in seconds. [default: connection.timeoutSecs from the settings, else 30]
     #[arg(long, global = true)]
     pub timeout: Option<u64>,
+
+    /// PEM file with CA certificates to trust (private PKI). [default: connection.caCert]
+    #[arg(long, env = "FFT_SOVD_CA_CERT", global = true, value_name = "PEM")]
+    pub ca_cert: Option<String>,
+
+    /// PEM client certificate for mutual TLS; may also hold the key. [default: connection.clientCert]
+    #[arg(long, env = "FFT_SOVD_CLIENT_CERT", global = true, value_name = "PEM")]
+    pub client_cert: Option<String>,
+
+    /// PEM private key for --client-cert. [default: connection.clientKey]
+    #[arg(long, env = "FFT_SOVD_CLIENT_KEY", global = true, value_name = "PEM")]
+    pub client_key: Option<String>,
 }
 
 /// Connection values after applying the settings.
@@ -793,6 +805,15 @@ pub enum ServersCmd {
         /// Entity holding the updates on this server; "" for vehicle level.
         #[arg(long)]
         updates_on: Option<String>,
+        /// PEM file with CA certificates to trust for this server.
+        #[arg(long)]
+        ca_cert: Option<String>,
+        /// PEM client certificate for mutual TLS on this server.
+        #[arg(long)]
+        client_cert: Option<String>,
+        /// PEM private key of --client-cert.
+        #[arg(long)]
+        client_key: Option<String>,
     },
     /// Forget a saved server.
     #[command(visible_alias = "rm")]
@@ -1011,6 +1032,64 @@ pub enum CliError {
     Verify(String),
     #[error("token: {0}")]
     Secret(#[from] fft_core::secrets::SecretError),
+    #[error("{0}")]
+    Cancelled(String),
+    #[error("{0}")]
+    StepsFailed(String),
+}
+
+/// Exit codes, so scripts can tell failures apart. Listed in `docs/cli.md`.
+pub mod exit {
+    /// Something else went wrong (output, diff found differences, ...).
+    pub const OTHER: u8 = 1;
+    /// Bad arguments, settings, plan or package files.
+    pub const USAGE: u8 = 2;
+    /// The server could not be reached or stopped answering.
+    pub const CONNECTION: u8 = 3;
+    /// The server answered with an error.
+    pub const SERVER: u8 = 4;
+    /// A flash or operation ran and failed.
+    pub const FLASH: u8 = 5;
+    /// The flash completed but the ECU's version says it did not take.
+    pub const VERIFY: u8 = 6;
+    /// Stopped with Ctrl-C (the ECU may still be flashing).
+    pub const CANCELLED: u8 = 130;
+}
+
+impl CliError {
+    /// The process exit code for this error, see [`exit`].
+    #[must_use]
+    pub fn exit_code(&self) -> u8 {
+        use sovd_client::flash::FlashError as F;
+        let sovd = |e: &sovd_client::Error| match e {
+            sovd_client::Error::Timeout(_) | sovd_client::Error::Transport(_) => exit::CONNECTION,
+            sovd_client::Error::InvalidUrl { .. } | sovd_client::Error::Tls(_) => exit::USAGE,
+            sovd_client::Error::Io(_) => exit::OTHER,
+            _ => exit::SERVER,
+        };
+        match self {
+            Self::Sovd(e) | Self::Upload(sovd_client::updates::UploadError::Sovd(e)) => sovd(e),
+            Self::Upload(sovd_client::updates::UploadError::Io(_))
+            | Self::Usage(_)
+            | Self::Settings(_)
+            | Self::Secret(_) => exit::USAGE,
+            Self::Flash(f) => match f {
+                F::Request { source, .. } => sovd(source),
+                F::LostContact { .. } => exit::CONNECTION,
+                F::UpdateExists(_) => exit::SERVER,
+                F::Cancelled | F::Detached { .. } => exit::CANCELLED,
+                F::Package(_) | F::InvalidHex { .. } => exit::USAGE,
+                F::PhaseFailed { .. }
+                | F::Timeout { .. }
+                | F::StatusMissing { .. }
+                | F::PackageChanged { .. } => exit::FLASH,
+            },
+            Self::Operation(_) | Self::StepsFailed(_) => exit::FLASH,
+            Self::Verify(_) => exit::VERIFY,
+            Self::Cancelled(_) => exit::CANCELLED,
+            Self::Io(_) | Self::Json(_) | Self::Failed(_) => exit::OTHER,
+        }
+    }
 }
 
 /// Builds the client: discovers the SOVD version unless `--no-discover`.
@@ -1020,7 +1099,27 @@ pub enum CliError {
 /// request failed.
 pub async fn connect(conn: &Connection, settings: &Settings) -> Result<SovdClient, CliError> {
     let r = conn.resolve(settings);
+    let mut tls_settings = settings.clone();
+    for (flag, slot) in [
+        (&conn.ca_cert, &mut tls_settings.connection.ca_cert),
+        (&conn.client_cert, &mut tls_settings.connection.client_cert),
+        (&conn.client_key, &mut tls_settings.connection.client_key),
+    ] {
+        if let Some(v) = flag {
+            slot.clone_from(v);
+        }
+    }
+    let tls = tls_settings.tls()?;
     let mut builder = SovdClient::builder().timeout(Duration::from_secs(r.timeout));
+    if !tls.is_default() {
+        builder = builder.http_client(tls.http_client()?);
+    }
+    if sovd_client::tls::token_in_clear(&r.url, r.token.is_some()) {
+        eprintln!(
+            "warning: the token is sent unencrypted over plain http to {}; use https where you can",
+            r.url
+        );
+    }
     if let Some(t) = &r.token {
         builder = builder.bearer_token(fft_core::secrets::resolve(t)?);
     }

@@ -147,7 +147,8 @@
         <span class="dot on"></span>
         <div class="stat">
           <div class="stat-label">Server</div>
-          <div class="stat-value" title={connection.info.base_url}>{#if active.server}{active.server.name} <span class="of mono">{host(connection.info.base_url)}</span>{:else}<span class="mono">{host(connection.info.base_url)}</span>{/if}</div>
+          <div class="stat-value" title={connection.info.base_url}>{#if active.server}{active.server.name} <span class="of mono">{host(connection.info.base_url)}</span>{:else}<span class="mono">{host(connection.info.base_url)}</span>{/if}{#if connection.info.token_in_clear}
+            <span class="insecure" title="The token is sent unencrypted over plain http. Use https where you can.">⚠ http</span>{/if}</div>
         </div>
         <div class="stat">
           <div class="stat-label">SOVD</div>
@@ -329,4 +330,5 @@
   }
   .stat-value.bad { color: var(--danger); }
   .stat-value .of { margin-left: 4px; font-weight: 500; font-size: 12px; color: var(--text-muted); }
+  .insecure { margin-left: 6px; font-size: 11px; font-weight: 600; color: var(--c-bad); }
 </style>

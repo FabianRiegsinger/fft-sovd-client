@@ -106,6 +106,22 @@
             Changes apply to the next connect.
           </small>
           {#each warnings as w}<small class="note warn">{w}</small>{/each}
+          <details class="tls">
+            <summary>TLS certificates</summary>
+            <label class="field">
+              <span>CA certificate (PEM file)</span>
+              <input bind:value={draft.connection.caCert} spellcheck="false" placeholder="trust the usual public CAs" />
+            </label>
+            <label class="check"><input type="checkbox" bind:checked={draft.connection.customCaOnly} /> Trust only this CA</label>
+            <label class="field">
+              <span>Client certificate (PEM, for mutual TLS)</span>
+              <input bind:value={draft.connection.clientCert} spellcheck="false" placeholder="none" />
+            </label>
+            <label class="field">
+              <span>Client key (PEM)</span>
+              <input bind:value={draft.connection.clientKey} spellcheck="false" placeholder="in the certificate file, or none" />
+            </label>
+          </details>
         </section>
 
         <section>

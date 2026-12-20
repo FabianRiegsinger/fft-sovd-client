@@ -18,7 +18,7 @@ About the tool:
   (default http://localhost:7690/sovd); a bearer token from `--token` or
   FFT_SOVD_TOKEN. Prefer the env vars so the token never shows in process lists.
 - Always pass `--json`. stdout is then pure JSON; errors go to stderr as
-  `error: ...`; exit code 0 means success, 1 means failure.
+  `error: ...`; exit code 0 means success; 2 bad input, 3 unreachable server, 4 server error, 5 failed flash, 6 version check failed, 130 cancelled (see docs/cli.md, "Exit codes and output").
 - Entities are `kind/id[/sub...]`, kind = components | apps | areas | functions.
 - Commands:
   - `fft-sovd info --json`

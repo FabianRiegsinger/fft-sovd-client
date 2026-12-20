@@ -818,11 +818,65 @@ async fn flash_blocks_needs_yes_for_guessed_ids() {
     ])
     .unwrap();
     let mut out = Vec::new();
-    let err = run(&cli, &mut out).await.unwrap_err().to_string();
+    let e = run(&cli, &mut out).await.unwrap_err();
+    assert_eq!(e.exit_code(), fft_sovd_cli::exit::USAGE);
+    let err = e.to_string();
     assert!(err.contains("guessed from the file names"), "{err}");
     assert!(err.contains("--yes"), "{err}");
     let table = String::from_utf8(out).unwrap();
     assert!(table.contains("id guessed from name"), "{table}");
     assert!(table.contains("0x00000000-0x00000000"), "{table}");
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn exit_codes_tell_connection_and_server_errors_apart() {
+    let cli = Cli::try_parse_from([
+        "fft-sovd",
+        "--url",
+        "http://127.0.0.1:9/sovd/v1",
+        "--no-discover",
+        "--no-config",
+        "--timeout",
+        "2",
+        "list",
+        "components",
+    ])
+    .unwrap();
+    let e = run(&cli, &mut Vec::new()).await.unwrap_err();
+    assert_eq!(e.exit_code(), fft_sovd_cli::exit::CONNECTION, "{e}");
+
+    let s = server().await;
+    Mock::given(method("GET"))
+        .and(path("/sovd/v1/components"))
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&s)
+        .await;
+    let url = format!("{}/sovd", s.uri());
+    let cli = Cli::try_parse_from([
+        "fft-sovd",
+        "--url",
+        &url,
+        "--no-config",
+        "list",
+        "components",
+    ])
+    .unwrap();
+    let e = run(&cli, &mut Vec::new()).await.unwrap_err();
+    assert_eq!(e.exit_code(), fft_sovd_cli::exit::SERVER, "{e}");
+
+    let cli = Cli::try_parse_from([
+        "fft-sovd",
+        "--url",
+        &url,
+        "--no-config",
+        "--ca-cert",
+        "/no/such/ca.pem",
+        "list",
+        "components",
+    ])
+    .unwrap();
+    let e = run(&cli, &mut Vec::new()).await.unwrap_err();
+    assert_eq!(e.exit_code(), fft_sovd_cli::exit::USAGE, "{e}");
+    assert!(e.to_string().contains("CA certificate"), "{e}");
 }
