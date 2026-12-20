@@ -55,6 +55,18 @@ impl FlashArgs {
                 .filter(|s| *s > 0),
             lost_contact_secs: self.lost_contact.unwrap_or(f.lost_contact_secs),
             cleanup: !self.no_cleanup && f.cleanup,
+            validate_hex: !self.no_hex_check && f.validate_hex,
+            file_signature: match &self.signature_file {
+                Some(p) => Some(
+                    std::fs::read_to_string(p)
+                        .map_err(|e| {
+                            CliError::Usage(format!("signature file {}: {e}", p.display()))
+                        })?
+                        .trim()
+                        .to_owned(),
+                ),
+                None => None,
+            },
         })
     }
 }
@@ -72,8 +84,12 @@ pub async fn run(
 ) -> Result<(), CliError> {
     let plan = args.plan(settings)?;
     let target = EntityRef::component(&args.target);
-    let check_version = !args.no_version_check && settings.flash.check_version && !json;
-    let before = if check_version {
+    let require_change = args.require_version_change || settings.flash.require_version_change;
+    // Verifying needs the versions even when they are not printed.
+    let verify = !args.no_version_check
+        && (args.expect_version.is_some() || require_change || settings.flash.check_version);
+    let check_version = verify && !json;
+    let before = if verify {
         // A version we cannot read must not stop the flash.
         software_version(client, &target).await.ok().flatten()
     } else {
@@ -128,8 +144,11 @@ pub async fn run(
     if !json {
         writeln!(out, "Update {id} flashed to {}", args.target)?;
     }
+    if !verify {
+        return Ok(());
+    }
+    let after = software_version(client, &target).await.ok().flatten();
     if check_version {
-        let after = software_version(client, &target).await.ok().flatten();
         let after_text = after.as_deref().unwrap_or("unknown");
         log.log(
             "flash",
@@ -149,6 +168,16 @@ pub async fn run(
                 before.as_deref().unwrap_or("unknown")
             )?;
         }
+    }
+    if let Some(problem) = fft_core::batch::version_problem(
+        &args.target,
+        before.as_deref(),
+        after.as_deref(),
+        args.expect_version.as_deref(),
+        require_change,
+    ) {
+        log.log("flash", &format!("verification failed: {problem}"));
+        return Err(CliError::Verify(problem));
     }
     Ok(())
 }

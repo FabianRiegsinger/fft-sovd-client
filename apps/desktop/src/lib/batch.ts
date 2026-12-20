@@ -86,6 +86,16 @@ export interface BlockFile {
   target?: string;
   /** Why this file stops the run. */
   problem?: string;
+  /** Set when the file was checked as Intel HEX. */
+  hex?: HexSummary;
+}
+
+export interface HexSummary {
+  start: number;
+  /** One past the last address. */
+  end: number;
+  dataBytes: number;
+  records: number;
 }
 
 export interface BlockSet {

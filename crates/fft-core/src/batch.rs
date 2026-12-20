@@ -62,6 +62,10 @@ pub struct BatchStep {
     /// Block sets put the block id here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub update_name: Option<String>,
+    /// File whose text is sent as the manifest's `file_signature` (relative
+    /// to the plan file). Default: `sha256:<hex>` of the package.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signature_file: Option<PathBuf>,
     #[serde(flatten)]
     pub options: StepOptions,
 }
@@ -250,6 +254,23 @@ impl BatchPlan {
             phase_timeout_secs: (timeout > 0).then_some(timeout),
             lost_contact_secs: fallback.lost_contact_secs,
             cleanup: fallback.cleanup,
+            validate_hex: fallback.validate_hex,
+            file_signature: match &step.signature_file {
+                Some(p) => {
+                    let p = if p.is_absolute() {
+                        p.clone()
+                    } else {
+                        base.join(p)
+                    };
+                    Some(
+                        std::fs::read_to_string(&p)
+                            .map_err(|e| err(format!("signature file {}: {e}", p.display())))?
+                            .trim()
+                            .to_owned(),
+                    )
+                }
+                None => None,
+            },
         })
     }
 }
@@ -352,6 +373,42 @@ fn ms(t: Instant) -> u64 {
     u64::try_from(t.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
 
+/// How a flash checks the target's `sw.version`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct VersionPolicy {
+    /// Read `sw.version` before and after.
+    pub check: bool,
+    /// Fail when the version after equals the one before.
+    pub require_change: bool,
+}
+
+/// Why a flash that the server completed still counts as failed, judged by
+/// the versions read before and after. `None` = fine.
+#[must_use]
+pub fn version_problem(
+    target: &str,
+    before: Option<&str>,
+    after: Option<&str>,
+    expect: Option<&str>,
+    require_change: bool,
+) -> Option<String> {
+    if let Some(want) = expect {
+        if after != Some(want) {
+            return Some(format!(
+                "expected version {want}, {target} reports {}",
+                after.unwrap_or("none")
+            ));
+        }
+    }
+    if require_change && after == before {
+        return Some(format!(
+            "{target} still reports version {} after flashing",
+            after.unwrap_or("none")
+        ));
+    }
+    None
+}
+
 /// Runs `plans` one after the other. Each step reads `sw.version` before and
 /// after (when `check_version`), and then fails if it does not match the step's
 /// `expect`. After a failure the rest are skipped unless `continue_on_error`.
@@ -362,7 +419,7 @@ pub async fn run_batch(
     plans: &[FlashPlan],
     expect: &[Option<String>],
     continue_on_error: bool,
-    check_version: bool,
+    versions: VersionPolicy,
     cancel: CancellationToken,
     on_event: Arc<dyn Fn(BatchEvent) + Send + Sync>,
 ) -> BatchReport {
@@ -394,7 +451,7 @@ pub async fn run_batch(
         let step_started = Instant::now();
         let ecu = EntityRef::component(&target);
         let read = || async {
-            if check_version {
+            if versions.check {
                 software_version(client, &ecu).await.ok().flatten()
             } else {
                 None
@@ -418,17 +475,17 @@ pub async fn run_batch(
             Err(_) => None,
         };
         let (status, update_id, error) = match outcome {
-            Ok(id) => match expect.get(index).and_then(Option::as_ref) {
-                Some(want) if check_version && after.as_deref() != Some(want.as_str()) => (
-                    StepStatus::Failed,
-                    Some(id),
-                    Some(format!(
-                        "expected version {want}, {target} reports {}",
-                        after.as_deref().unwrap_or("none")
-                    )),
-                ),
-                _ => (StepStatus::Completed, Some(id), None),
+            Ok(id) if versions.check => match version_problem(
+                &target,
+                before.as_deref(),
+                after.as_deref(),
+                expect.get(index).and_then(Option::as_deref),
+                versions.require_change,
+            ) {
+                Some(problem) => (StepStatus::Failed, Some(id), Some(problem)),
+                None => (StepStatus::Completed, Some(id), None),
             },
+            Ok(id) => (StepStatus::Completed, Some(id), None),
             Err(sovd_client::flash::FlashError::Cancelled) => {
                 (StepStatus::Cancelled, None, Some("cancelled".into()))
             }
@@ -557,6 +614,7 @@ mod tests {
                 target: "bcm".into(),
                 expect_version: None,
                 update_name: None,
+                signature_file: None,
                 options: StepOptions::default(),
             }],
             ..BatchPlan::default()

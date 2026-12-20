@@ -96,7 +96,10 @@ pub async fn run(
     let (plan, plans) = load(args, settings)?;
     let options = RunOptions {
         continue_on_error: plan.continue_on_error || args.continue_on_error,
-        check_version: !args.no_version_check && settings.flash.check_version,
+        versions: fft_core::batch::VersionPolicy {
+            check: !args.no_version_check && settings.flash.check_version,
+            require_change: settings.flash.require_version_change,
+        },
         json,
         verbose,
     };
@@ -105,10 +108,9 @@ pub async fn run(
 
 /// How [`run_plans`] runs and prints.
 #[derive(Debug, Clone, Copy)]
-#[allow(clippy::struct_excessive_bools, reason = "independent switches")]
 pub struct RunOptions {
     pub continue_on_error: bool,
-    pub check_version: bool,
+    pub versions: fft_core::batch::VersionPolicy,
     pub json: bool,
     pub verbose: bool,
 }
@@ -145,7 +147,7 @@ pub async fn run_plans(
         plans,
         &expect,
         options.continue_on_error,
-        options.check_version,
+        options.versions,
         cancel,
         sink,
     );

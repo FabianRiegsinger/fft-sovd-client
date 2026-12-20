@@ -25,6 +25,8 @@ export interface Settings {
     phaseTimeoutSecs: number;
     lostContactSecs: number;
     cleanup: boolean;
+    validateHex: boolean;
+    requireVersionChange: boolean;
     confirm: boolean;
     checkVersion: boolean;
     /** Block sets: regex whose `block` group (or first group) is the hex block id; "" = built-in. */

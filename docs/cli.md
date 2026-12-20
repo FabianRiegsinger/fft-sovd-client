@@ -140,6 +140,10 @@ fft-sovd flash fw.bin --target bcm --upload-to apps/update-example
 | `--lost-contact` | `flash.lostContactSecs` (120) | Keep retrying failed status requests (timeouts, connection errors, `5xx`) this long before reporting lost contact |
 | `--no-cleanup` | `flash.cleanup` (clean up) | Leave the registered update and the uploaded file on the server after a failed or cancelled flash |
 | `--no-version-check` | off | Skip reading the target's `sw.version` before and after |
+| `--expect-version` | none | Fail (exit code 6) unless the target reports this `sw.version` afterwards |
+| `--require-version-change` | `flash.requireVersionChange` (off) | Fail when `sw.version` is the same afterwards |
+| `--signature-file` | `sha256:<hex>` of the package | Send this file's text as the manifest's `file_signature` (vendor signature) |
+| `--no-hex-check` | `flash.validateHex` (check) | Skip checking `.hex`/`.ihex`/`.ihx` packages as Intel HEX (record checksums, EOF record, no address written twice) |
 | `-v`, `--verbose` | off | Also print every request, the package hash, each status change and phase timings |
 
 Without `--json`, the target's software version is printed before and after
@@ -242,16 +246,23 @@ The mapping is printed first, in block order:
 
 ```text
 Archive BCM_4.3.0.tar.gz
-#  BLOCK  FILE                          SIZE       TARGET  NOTE
-1  0x01   BCM_4.3.0/BCM_8W0907_0x01.hex  64.0 KiB   bcm
-2  0x02   BCM_4.3.0/BCM_8W0907_0x02.hex  402.3 KiB  bcm
+#  BLOCK  FILE                           SIZE       ADDRESSES              TARGET  NOTE
+1  0x01   BCM_4.3.0/BCM_8W0907_0x01.hex  64.0 KiB   0x00000000-0x0000FFFF  bcm
+2  0x02   BCM_4.3.0/BCM_8W0907_0x02.hex  402.3 KiB  0x00010000-0x00074A4F  bcm
 ...
 ignored  BCM_4.3.0/release-notes.pdf
 ```
 
 Nothing is flashed when a hex file has no block id, two files have the same
-block, or a block of `--expect-blocks` (setting `flash.expectedBlocks`) is
-missing; the exit code is then 1. Otherwise each block is flashed like
+block, a block of `--expect-blocks` (setting `flash.expectedBlocks`) is
+missing, a `.hex` file is not valid Intel HEX (bad record checksum, no
+end-of-file record, an address written twice) or two files write the same
+addresses (setting `flash.validateHex` turns these checks off). The
+ADDRESSES column shows the range each file writes.
+
+Block ids found only as a bare hex part of the name (`BCM_1A.hex`, marked
+`id guessed from name`) are asked about on a terminal; scripts must pass
+`--yes`, or set the naming with `--pattern` or a `0x`/`block` prefix. Otherwise each block is flashed like
 `fft-sovd flash`, one after the other, as a [batch](#batch-flashing) (same
 output, `--json` events, `--continue-on-error`, `--no-version-check`, activity
 log). The update on the server is named `bcm block 0x1A (BCM_8W0907_0x1A.hex)`.

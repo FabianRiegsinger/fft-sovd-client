@@ -123,7 +123,10 @@ pub async fn batch_start(
         // Nothing to do if the window is gone.
         let _ = emitter.emit(BATCH_EVENT, event);
     });
-    let check_version = settings.flash.check_version;
+    let versions = fft_core::batch::VersionPolicy {
+        check: settings.flash.check_version,
+        require_change: settings.flash.require_version_change,
+    };
     let continue_on_error = plan.continue_on_error;
     tauri::async_runtime::spawn(async move {
         run_batch(
@@ -131,7 +134,7 @@ pub async fn batch_start(
             &plans,
             &expect,
             continue_on_error,
-            check_version,
+            versions,
             cancel,
             sink,
         )

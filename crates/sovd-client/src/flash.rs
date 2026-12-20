@@ -72,6 +72,14 @@ pub struct FlashPlan {
     /// the server reports the update as failed.
     #[serde(default = "default_true")]
     pub cleanup: bool,
+    /// Check `.hex` / `.ihex` / `.ihx` packages as Intel HEX (record
+    /// checksums, EOF record, no address written twice) before uploading.
+    #[serde(default = "default_true")]
+    pub validate_hex: bool,
+    /// The manifest's `file_signature`, e.g. a vendor signature. `None`
+    /// sends `sha256:<hex>` of the package.
+    #[serde(default)]
+    pub file_signature: Option<String>,
 }
 
 /// How many polls in a row may answer `404` before the flow gives up.
@@ -162,6 +170,10 @@ pub enum FlashError {
     StatusMissing { id: String, polls: u32 },
     #[error("could not read the package: {0}")]
     Package(#[from] std::io::Error),
+    #[error("{name} is not valid Intel HEX: {reason}")]
+    InvalidHex { name: String, reason: String },
+    #[error("the package changed while it was uploaded (SHA-256 {before} before, {sent} sent); flash it again")]
+    PackageChanged { before: String, sent: String },
 }
 
 pub type EventSink = Arc<dyn Fn(FlashEvent) + Send + Sync>;
@@ -341,7 +353,30 @@ async fn run_inner(
         format!("Server base URI {}", client.base_url()),
     );
     let t = Instant::now();
-    let (size, digest) = sha256_file(&plan.package).await?;
+    let (size, digest) = if plan.validate_hex && crate::intel_hex::is_hex_name(&file_name) {
+        let bytes = tokio::fs::read(&plan.package).await?;
+        let summary =
+            crate::intel_hex::validate(&bytes).map_err(|reason| FlashError::InvalidHex {
+                name: file_name.clone(),
+                reason,
+            })?;
+        rep.detail(
+            FlashStage::Hashing,
+            0.0,
+            format!(
+                "Intel HEX OK: {} records, {} data bytes at {}",
+                summary.records,
+                summary.data_bytes,
+                summary.span()
+            ),
+        );
+        (
+            bytes.len() as u64,
+            crate::updates::hex_lower(&Sha256::digest(&bytes)),
+        )
+    } else {
+        sha256_file(&plan.package).await?
+    };
     rep.detail(
         FlashStage::Hashing,
         0.0,
@@ -393,14 +428,14 @@ async fn run_inner(
         ),
     );
     let t = Instant::now();
-    let upload = client.upload_bulk_data_file(
+    let upload = client.upload_bulk_data_file_digest(
         upload_to,
         &plan.category,
         &plan.package,
         Some(&id),
         Some(progress),
     );
-    let bulk = tokio::select! {
+    let (bulk, sent_digest) = tokio::select! {
         r = upload => r.map_err(|e| match e {
             UploadError::Io(e) => FlashError::Package(e),
             UploadError::Sovd(source) => FlashError::Request { stage: FlashStage::Uploading, source },
@@ -408,6 +443,12 @@ async fn run_inner(
         () = cancel.cancelled() => return Err(FlashError::Cancelled),
     };
     rep.uploaded = Some(bulk.clone());
+    if sent_digest != digest {
+        return Err(FlashError::PackageChanged {
+            before: digest,
+            sent: sent_digest,
+        });
+    }
     let took = t.elapsed();
     // Precision loss is fine for a throughput figure.
     #[allow(clippy::cast_precision_loss)]
@@ -442,9 +483,14 @@ async fn run_inner(
         targets: vec![UpdateTarget {
             entity: plan.target_entity.clone(),
             file: bulk.uri(),
-            // GUESS: "sha256:<hex>" mirrors the OpenSOVD example manifest
-            // ("sha256:..."). Real ECUs need a vendor signature here.
-            file_signature: format!("sha256:{digest}"),
+            // Default "sha256:<hex>" mirrors the OpenSOVD example manifest
+            // ("sha256:..."). Real ECUs need a vendor signature: pass it in
+            // `plan.file_signature`.
+            file_signature: plan
+                .file_signature
+                .clone()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| format!("sha256:{digest}")),
             routine: None,
             routine_signature: None,
         }],

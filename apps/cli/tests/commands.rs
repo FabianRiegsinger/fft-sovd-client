@@ -641,6 +641,7 @@ async fn batch_dry_run_resolves_the_plan_without_a_server() {
 }
 
 #[tokio::test]
+#[allow(clippy::too_many_lines)]
 async fn flash_blocks_flashes_each_block_of_an_archive_in_order() {
     use std::sync::{Arc, Mutex};
     use wiremock::matchers::path_regex;
@@ -648,8 +649,12 @@ async fn flash_blocks_flashes_each_block_of_an_archive_in_order() {
     let dir = tempfile_dir("blocks");
     let src = dir.join("release");
     std::fs::create_dir_all(&src).unwrap();
-    for b in ["0x03", "0x01", "0x1A", "0x02", "0x40"] {
-        std::fs::write(src.join(format!("BCM_8W0907_{b}.hex")), b":00000001FF\n").unwrap();
+    for (i, b) in ["0x03", "0x01", "0x1A", "0x02", "0x40"].iter().enumerate() {
+        std::fs::write(
+            src.join(format!("BCM_8W0907_{b}.hex")),
+            hex_at(u16::try_from(i).unwrap() * 0x100),
+        )
+        .unwrap();
     }
     std::fs::write(src.join("readme.txt"), b"notes").unwrap();
     let archive = dir.join("release.tar.gz");
@@ -776,4 +781,48 @@ fn tempfile_dir(name: &str) -> std::path::PathBuf {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
+}
+
+/// Intel HEX with one data byte at `addr`.
+fn hex_at(addr: u16) -> String {
+    let [hi, lo] = addr.to_be_bytes();
+    let rec = [1u8, hi, lo, 0, 0x42];
+    let sum = rec.iter().fold(0u8, |a, b| a.wrapping_add(*b));
+    let body: String = rec
+        .iter()
+        .chain(std::iter::once(&0u8.wrapping_sub(sum)))
+        .fold(String::new(), |mut acc, b| {
+            use std::fmt::Write as _;
+            let _ = write!(acc, "{b:02X}");
+            acc
+        });
+    format!(":{body}\n:00000001FF\n")
+}
+
+#[tokio::test]
+async fn flash_blocks_needs_yes_for_guessed_ids() {
+    let dir = tempfile_dir("blocks-guess");
+    for (i, n) in ["BCM_01.hex", "BCM_02.hex"].iter().enumerate() {
+        std::fs::write(dir.join(n), hex_at(u16::try_from(i).unwrap() * 0x10)).unwrap();
+    }
+    let cli = Cli::try_parse_from([
+        "fft-sovd",
+        "--url",
+        "http://127.0.0.1:9/sovd",
+        "--no-discover",
+        "--no-config",
+        "flash-blocks",
+        dir.to_str().unwrap(),
+        "-t",
+        "bcm",
+    ])
+    .unwrap();
+    let mut out = Vec::new();
+    let err = run(&cli, &mut out).await.unwrap_err().to_string();
+    assert!(err.contains("guessed from the file names"), "{err}");
+    assert!(err.contains("--yes"), "{err}");
+    let table = String::from_utf8(out).unwrap();
+    assert!(table.contains("id guessed from name"), "{table}");
+    assert!(table.contains("0x00000000-0x00000000"), "{table}");
+    let _ = std::fs::remove_dir_all(dir);
 }
