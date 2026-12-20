@@ -170,6 +170,9 @@ pub enum FlashError {
     StatusMissing { id: String, polls: u32 },
     #[error("could not read the package: {0}")]
     Package(#[from] std::io::Error),
+    /// Another process is flashing the same target (a lock is held).
+    #[error("{0}")]
+    Busy(String),
     #[error("{name} is not valid Intel HEX: {reason}")]
     InvalidHex { name: String, reason: String },
     #[error("the package changed while it was uploaded (SHA-256 {before} before, {sent} sent); flash it again")]

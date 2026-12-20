@@ -4,9 +4,7 @@
 use std::io::Write;
 use std::sync::Arc;
 
-use sovd_client::flash::{
-    run_flash, software_version, FlashEvent, FlashMode, FlashPlan, FlashStage,
-};
+use sovd_client::flash::{software_version, FlashEvent, FlashMode, FlashPlan, FlashStage};
 use sovd_client::{EntityRef, SovdClient};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
@@ -125,7 +123,7 @@ pub async fn run(
         let _ = tx.send(e);
     });
 
-    let flow = run_flash(client, &plan, cancel, sink);
+    let flow = fft_core::flash_lock::run_flash_locked(client, &plan, cancel, sink);
     let print = async {
         let mut printer = Printer {
             verbose,

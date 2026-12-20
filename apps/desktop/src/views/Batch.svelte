@@ -17,7 +17,7 @@
     onBatchEvent,
     type BatchPlan,
     type BlockSet,
-    type HexSummary,
+    hexSpan,
     type BatchReport,
     type StepResult,
   } from "../lib/batch";
@@ -64,11 +64,6 @@
     blocks !== null && blockProblems.length === 0 && blocks.target !== "" && plan.steps.length > 0 &&
       (guessed.length === 0 || mappingChecked),
   );
-
-  function hexSpan(h: HexSummary): string {
-    const f = (n: number) => "0x" + n.toString(16).toUpperCase().padStart(8, "0");
-    return `${f(h.start)}–${f(Math.max(h.start, h.end - 1))}`;
-  }
 
   const canAdd = $derived(draft.package !== "" && draft.target.trim() !== "" && !running && blocks === null);
   const title = $derived(blocks ? "Blocks" : plan.name || (planPath ? fileName(planPath).replace(/\.json$/i, "") : "Batch"));

@@ -93,3 +93,20 @@ export function formatBytes(n: number): string {
   }
   return `${v.toFixed(v < 10 ? 1 : 0)} ${units[i]}`;
 }
+
+/**
+ * Why a flash the server completed still did not take, judged by the
+ * software version read before and after (same rule as the CLI and batch).
+ * `null` when it is fine.
+ */
+export function versionProblem(
+  target: string,
+  before: string | null | undefined,
+  after: string | null | undefined,
+  expect: string | undefined,
+  requireChange: boolean,
+): string | null {
+  if (expect && after !== expect) return `${target} reports ${after ?? "no version"}, expected ${expect}`;
+  if (requireChange && (after ?? null) === (before ?? null)) return `${target} still reports ${after ?? "no version"}`;
+  return null;
+}

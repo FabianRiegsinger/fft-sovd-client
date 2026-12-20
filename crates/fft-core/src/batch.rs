@@ -23,7 +23,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
-use sovd_client::flash::{run_flash, software_version, FlashEvent, FlashMode, FlashPlan};
+use sovd_client::flash::{software_version, FlashEvent, FlashMode, FlashPlan};
 use sovd_client::{EntityKind, EntityRef, SovdClient};
 use tokio_util::sync::CancellationToken;
 
@@ -469,7 +469,8 @@ pub async fn run_batch(
         let sink = Arc::new(move |event: FlashEvent| {
             sink_events(BatchEvent::Progress { index, event });
         });
-        let outcome = run_flash(client, plan, cancel.child_token(), sink).await;
+        let outcome =
+            crate::flash_lock::run_flash_locked(client, plan, cancel.child_token(), sink).await;
         let after = match &outcome {
             Ok(_) => read().await,
             Err(_) => None,

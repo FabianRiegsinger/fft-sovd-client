@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use sovd_client::flash::{run_flash, software_version, FlashEvent, FlashPlan};
+use sovd_client::flash::{software_version, FlashEvent, FlashPlan};
 use sovd_client::EntityRef;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::sync::Mutex;
@@ -62,7 +62,7 @@ pub async fn flash_start(
 
     tauri::async_runtime::spawn(async move {
         // run_flash reports its own outcome as the final event.
-        let _ = run_flash(&client, &plan, cancel, sink).await;
+        let _ = fft_core::flash_lock::run_flash_locked(&client, &plan, cancel, sink).await;
         *app.state::<FlashState>().running.lock().await = None;
     });
     Ok(())
