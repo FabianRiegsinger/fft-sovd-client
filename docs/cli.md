@@ -153,6 +153,7 @@ fft-sovd flash fw.bin --target bcm --upload-to apps/update-example
 | `--signature-file` | `sha256:<hex>` of the package | Send this file's text as the manifest's `file_signature` (vendor signature) |
 | `--no-hex-check` | `flash.validateHex` (check) | Skip checking `.hex`/`.ihex`/`.ihx` packages as Intel HEX (record checksums, EOF record, no address written twice) |
 | `-v`, `--verbose` | off | Also print every request, the package hash, each status change and phase timings |
+| `--dry-run` | off | Print the package size, SHA-256, Intel HEX check, installed version, where it would go (and whether that updates collection exists) and the signature; send nothing |
 
 Without `--json`, the target's software version is printed before and after
 flashing, as the desktop app shows it.
@@ -171,6 +172,10 @@ events with a `detail` field, whose other fields repeat the last progress.
 
 What happens when things go wrong:
 
+- **No updates collection** where `--updates-on` points: the flash stops
+  before uploading anything (exit 2). With vehicle level (the default) and no
+  `/updates` there, the entity of `--upload-to` is used if it has one, as on
+  the OpenSOVD gateway (`apps/ota_manager`).
 - **The server stops answering** while a phase runs: the status is polled
   again with growing pauses (up to 15 s). After `--lost-contact` seconds the
   flash ends as failed with "lost contact", since the ECU may still be

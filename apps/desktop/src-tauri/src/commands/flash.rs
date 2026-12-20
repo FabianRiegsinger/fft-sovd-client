@@ -94,3 +94,13 @@ pub async fn component_software_version(
         })
         .await
 }
+
+/// Size, SHA-256 and Intel HEX check of a package, shown before flashing
+/// (`fft-sovd flash --dry-run`).
+#[tauri::command]
+pub async fn package_info(path: String) -> CommandResult<fft_core::package::PackageInfo> {
+    tokio::task::spawn_blocking(move || fft_core::package::inspect(std::path::Path::new(&path)))
+        .await
+        .map_err(|e| CommandError::Sovd(e.to_string()))?
+        .map_err(|e| CommandError::Sovd(format!("cannot read the package: {e}")))
+}
