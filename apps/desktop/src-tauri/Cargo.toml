@@ -1,6 +1,6 @@
 [package]
 name = "fft-sovd-client-desktop"
-version = "0.2.0"
+version = "0.3.0"
 description = "fft-sovd-client desktop app"
 edition.workspace = true
 license.workspace = true
