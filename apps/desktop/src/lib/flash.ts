@@ -23,6 +23,8 @@ export interface FlashPlan {
   mode?: FlashMode;
   pollIntervalMs?: number;
   phaseTimeoutSecs?: number | null;
+  lostContactSecs?: number;
+  cleanup?: boolean;
 }
 
 export type FlashStage =

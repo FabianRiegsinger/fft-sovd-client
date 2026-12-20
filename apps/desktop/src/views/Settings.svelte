@@ -160,8 +160,14 @@
               <span>Phase timeout (s)</span>
               <input type="number" min="0" bind:value={draft.flash.phaseTimeoutSecs} title="0 = wait forever" />
             </label>
+            <label class="field small">
+              <span>Lost contact after (s)</span>
+              <input type="number" min="5" bind:value={draft.flash.lostContactSecs}
+                title="How long to keep retrying when the server stops answering" />
+            </label>
           </div>
           <label class="check"><input type="checkbox" bind:checked={draft.flash.confirm} /> Ask before flashing</label>
+          <label class="check"><input type="checkbox" bind:checked={draft.flash.cleanup} /> Remove the update from the server after a failed or cancelled flash</label>
           <label class="check"><input type="checkbox" bind:checked={draft.flash.checkVersion} /> Read the software version before and after</label>
         </section>
 

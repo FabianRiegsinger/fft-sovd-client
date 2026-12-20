@@ -51,9 +51,10 @@ impl FlashArgs {
                 FlashMode::Stepwise
             },
             poll_interval_ms: self.poll_ms.unwrap_or(f.poll_ms),
-            phase_timeout_secs: self
-                .phase_timeout
-                .or((f.phase_timeout_secs > 0).then_some(f.phase_timeout_secs)),
+            phase_timeout_secs: Some(self.phase_timeout.unwrap_or(f.phase_timeout_secs))
+                .filter(|s| *s > 0),
+            lost_contact_secs: self.lost_contact.unwrap_or(f.lost_contact_secs),
+            cleanup: !self.no_cleanup && f.cleanup,
         })
     }
 }

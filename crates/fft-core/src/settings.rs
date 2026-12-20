@@ -105,6 +105,12 @@ pub struct FlashSettings {
     pub poll_ms: u64,
     /// Give up on a phase after this many seconds; 0 = never.
     pub phase_timeout_secs: u64,
+    /// Keep retrying failed status requests for this many seconds before
+    /// reporting lost contact.
+    pub lost_contact_secs: u64,
+    /// Delete the registered update and uploaded file after a failed or
+    /// cancelled flash, when the ECU is not using them.
+    pub cleanup: bool,
     /// App: ask before flashing.
     pub confirm: bool,
     /// Read `sw.version` before and after flashing.
@@ -131,7 +137,9 @@ impl Default for FlashSettings {
             updates_on: String::new(),
             mode: FlashModeSetting::Stepwise,
             poll_ms: 1000,
-            phase_timeout_secs: 0,
+            phase_timeout_secs: 1800,
+            lost_contact_secs: 120,
+            cleanup: true,
             confirm: true,
             check_version: true,
             block_pattern: String::new(),

@@ -34,6 +34,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         mode,
         poll_interval_ms: 250,
         phase_timeout_secs: Some(300),
+        lost_contact_secs: 120,
+        cleanup: true,
     };
     let sink = Arc::new(|e: sovd_client::flash::FlashEvent| {
         let ents: Vec<String> = e
