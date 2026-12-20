@@ -180,6 +180,109 @@ pub async fn run(
     Ok(())
 }
 
+/// `flash --dry-run`: what would happen, without uploading. Reads the
+/// installed version and checks the updates collection when the server
+/// answers; works offline otherwise.
+///
+/// # Errors
+/// Bad arguments or an unreadable package; with `--json` output errors.
+pub async fn dry_run(
+    cli: &crate::Cli,
+    args: &FlashArgs,
+    settings: &Settings,
+    out: &mut impl Write,
+) -> Result<(), CliError> {
+    let plan = args.plan(settings)?;
+    let info = fft_core::package::inspect(&plan.package)
+        .map_err(|e| CliError::Usage(format!("{}: {e}", plan.package.display())))?;
+    let updates_on = plan
+        .updates_entity
+        .as_ref()
+        .map_or_else(|| "vehicle level".to_owned(), |e| e.segments().join("/"));
+    let (server, installed, collection) = match crate::connect(&cli.conn, settings).await {
+        Ok(client) => {
+            let installed = software_version(&client, &EntityRef::component(&args.target))
+                .await
+                .ok()
+                .flatten();
+            let updates = client.list_updates(plan.updates_entity.as_ref()).await;
+            (
+                Some(client.base_url().to_string()),
+                installed,
+                Some(updates.map_err(|e| e.to_string())),
+            )
+        }
+        Err(e) => (None, None, Some(Err(format!("server not reachable: {e}")))),
+    };
+    let signature = plan
+        .file_signature
+        .clone()
+        .unwrap_or_else(|| format!("sha256:{}", info.sha256));
+    if cli.json {
+        crate::emit_json(
+            out,
+            &serde_json::json!({
+                "package": info,
+                "target": plan.target_entity,
+                "installedVersion": installed,
+                "server": server,
+                "uploadTo": format!("{}/bulk-data/{}", plan.upload_to.segments().join("/"), plan.category),
+                "updatesOn": updates_on,
+                "updatesCollection": collection.as_ref().map(|r| r.as_ref().map(|_| "ok").map_err(String::as_str)),
+                "mode": plan.mode,
+                "fileSignature": signature,
+            }),
+        )?;
+    } else {
+        writeln!(out, "Package     {} ({} bytes)", info.name, info.size)?;
+        writeln!(out, "SHA-256     {}", info.sha256)?;
+        if let Some(h) = &info.hex {
+            writeln!(
+                out,
+                "Intel HEX   valid: {} records, {} data bytes at {}",
+                h.records,
+                h.data_bytes,
+                h.span()
+            )?;
+        }
+        if let Some(e) = &info.hex_error {
+            writeln!(out, "Intel HEX   INVALID: {e}")?;
+        }
+        writeln!(
+            out,
+            "Target      {} (installed: {})",
+            plan.target_entity,
+            installed.as_deref().unwrap_or("unknown")
+        )?;
+        writeln!(
+            out,
+            "Upload to   {}/bulk-data/{}",
+            plan.upload_to.segments().join("/"),
+            plan.category
+        )?;
+        let check = match &collection {
+            Some(Ok(_)) => "found".to_owned(),
+            Some(Err(e)) => format!("not checked or missing: {e}"),
+            None => String::new(),
+        };
+        writeln!(out, "Updates on  {updates_on} ({check})")?;
+        writeln!(out, "Mode        {:?}", plan.mode)?;
+        writeln!(out, "Signature   {signature}")?;
+        writeln!(out, "Dry run: nothing was sent.")?;
+    }
+    if plan.validate_hex {
+        if let Some(e) = info.hex_error {
+            return Err(CliError::Flash(
+                sovd_client::flash::FlashError::InvalidHex {
+                    name: info.name,
+                    reason: e,
+                },
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Remembers what was printed last, so a line appears only on change.
 #[derive(Default)]
 pub(crate) struct Printer {

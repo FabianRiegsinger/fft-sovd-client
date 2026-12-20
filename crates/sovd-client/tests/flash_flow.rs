@@ -598,3 +598,21 @@ async fn valid_hex_flashes_with_a_given_signature() {
         .as_deref()
         .is_some_and(|d| d.starts_with("Intel HEX OK"))));
 }
+
+#[tokio::test]
+async fn missing_updates_collection_stops_before_uploading() {
+    let (base, state) = serve(Mock::default()).await;
+    let client = SovdClient::builder().base_url(base).build().unwrap();
+    let pkg = package(b"fw");
+    let (_, sink) = collector();
+    let mut p = plan(pkg.path(), FlashMode::Stepwise);
+    p.updates_entity = Some(EntityRef::app("nowhere"));
+    let err = run_flash(&client, &p, CancellationToken::new(), sink)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, FlashError::NoUpdates { ref at } if at == "apps/nowhere"),
+        "{err}"
+    );
+    assert!(state.lock().unwrap().bulk.is_empty());
+}

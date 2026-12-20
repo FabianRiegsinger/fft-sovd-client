@@ -57,6 +57,9 @@ head -c 20000 /dev/urandom >"$WORK/fw-fail.bin"
 printf ':0400000001020304F2\n:00000001FF\n' >"$WORK/app.hex"
 printf ':0400000001020304F3\n:00000001FF\n' >"$WORK/bad.hex"
 
+expect_exit 0 "flash --dry-run" "$CLI" "${URL[@]}" flash "$WORK/app.hex" -t tcu --dry-run
+grep -q "nothing was sent" "$WORK/out.txt"
+expect_exit 2 "missing updates collection" "$CLI" "${URL[@]}" flash "$WORK/fw.bin" -t bcm --updates-on apps/nowhere
 expect_exit 0 "flash bcm" "$CLI" "${URL[@]}" flash "$WORK/fw.bin" -t bcm --require-version-change
 expect_exit 0 "flash valid Intel HEX to tcu" "$CLI" "${URL[@]}" flash "$WORK/app.hex" -t tcu
 expect_exit 2 "invalid Intel HEX is refused" "$CLI" "${URL[@]}" flash "$WORK/bad.hex" -t tcu

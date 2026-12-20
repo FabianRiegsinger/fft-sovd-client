@@ -170,6 +170,8 @@ pub enum FlashError {
     StatusMissing { id: String, polls: u32 },
     #[error("could not read the package: {0}")]
     Package(#[from] std::io::Error),
+    #[error("the server has no updates collection at {at}; set where updates live (flash.updatesOn / --updates-on, e.g. apps/ota_manager)")]
+    NoUpdates { at: String },
     /// Another process is flashing the same target (a lock is held).
     #[error("{0}")]
     Busy(String),
@@ -203,6 +205,8 @@ struct Reporter {
     uploaded: Option<crate::updates::BulkDataRef>,
     /// `execute` (or `automated`) was requested: the ECU may be writing.
     execute_started: bool,
+    /// Where the updates collection turned out to be.
+    updates_entity: Option<EntityRef>,
 }
 
 fn millis(since: Instant) -> u64 {
@@ -270,6 +274,7 @@ pub async fn run_flash(
         started: Instant::now(),
         uploaded: None,
         execute_started: false,
+        updates_entity: plan.updates_entity.clone(),
     };
     let result = run_inner(client, plan, &cancel, &mut rep).await;
     if let Err(e) = &result {
@@ -316,7 +321,7 @@ async fn run_inner(
     rep: &mut Reporter,
 ) -> Result<String, FlashError> {
     let upload_to = &plan.upload_to;
-    let updates_entity = plan.updates_entity.clone();
+    let mut updates_entity = plan.updates_entity.clone();
     let file_name = plan
         .package
         .file_name()
@@ -388,6 +393,13 @@ async fn run_inner(
             secs(t.elapsed())
         ),
     );
+    check_cancel(cancel)?;
+
+    // Before uploading anything: is there an updates collection where the
+    // plan says? If not, and the plan uses vehicle level, the entity that
+    // receives the upload often has one (OpenSOVD gateway: apps/ota_manager).
+    updates_entity = check_updates_collection(client, upload_to, updates_entity, rep).await?;
+    rep.updates_entity.clone_from(&updates_entity);
     check_cancel(cancel)?;
 
     // 2. Upload to bulk data, with byte progress.
@@ -659,6 +671,49 @@ async fn run_inner(
     Ok(update_id)
 }
 
+/// Checks that `[entity/]updates` answers before anything is uploaded. Only a
+/// `404` counts as missing: other errors are logged and the flow goes on.
+async fn check_updates_collection(
+    client: &SovdClient,
+    upload_to: &EntityRef,
+    updates_entity: Option<EntityRef>,
+    rep: &Reporter,
+) -> Result<Option<EntityRef>, FlashError> {
+    let name = |e: Option<&EntityRef>| {
+        e.map_or_else(|| "vehicle level".to_owned(), |e| e.segments().join("/"))
+    };
+    match client.list_updates(updates_entity.as_ref()).await {
+        Ok(_) => Ok(updates_entity),
+        Err(e) if e.is_not_found() => {
+            if updates_entity.is_none() && client.list_updates(Some(upload_to)).await.is_ok() {
+                rep.detail(
+                    FlashStage::Hashing,
+                    0.0,
+                    format!(
+                        "No updates collection at vehicle level; using {} (where the package is uploaded)",
+                        name(Some(upload_to))
+                    ),
+                );
+                return Ok(Some(upload_to.clone()));
+            }
+            Err(FlashError::NoUpdates {
+                at: name(updates_entity.as_ref()),
+            })
+        }
+        Err(e) => {
+            rep.detail(
+                FlashStage::Hashing,
+                0.0,
+                format!(
+                    "Could not list updates at {} ({e}); trying anyway",
+                    name(updates_entity.as_ref())
+                ),
+            );
+            Ok(updates_entity)
+        }
+    }
+}
+
 /// How [`wait_for_phase`] polls.
 #[derive(Debug, Clone, Copy)]
 struct Wait {
@@ -845,7 +900,7 @@ async fn clean_up(client: &SovdClient, plan: &FlashPlan, rep: &Reporter, err: &F
         return;
     }
     if let Some(id) = &rep.update_id {
-        let r = client.delete_update(plan.updates_entity.as_ref(), id).await;
+        let r = client.delete_update(rep.updates_entity.as_ref(), id).await;
         rep.detail(
             stage,
             0.0,

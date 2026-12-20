@@ -7,6 +7,14 @@ export type CommandError =
   | { kind: "not_connected"; message?: undefined }
   | { kind: "sovd"; message: string };
 
+export interface PackageInfo {
+  name: string;
+  size: number;
+  sha256: string;
+  hex?: { start: number; end: number; dataBytes: number; records: number };
+  hexError?: string;
+}
+
 export interface ConnectionInfo {
   base_url: string;
   version_info: unknown;
@@ -224,6 +232,8 @@ export const api = {
   flashStart: (plan: FlashPlan) => invoke<void>("flash_start", { plan }),
   /** Stops following the running flash (Ctrl-C in the CLI). The server may still finish it. */
   flashCancel: () => invoke<void>("flash_cancel"),
+  /** `fft-sovd flash --dry-run` */
+  packageInfo: (path: string) => invoke<PackageInfo>("package_info", { path }),
   /** `fft-sovd sw-version COMPONENT`: `sw.version`, or null if it has none. */
   /** `fft-sovd snapshot ENTITY -o PATH`: everything about the entity as JSON. */
   saveSnapshot: (entity: EntityRef, path: string) => invoke<string>("save_snapshot", { entity, path }),

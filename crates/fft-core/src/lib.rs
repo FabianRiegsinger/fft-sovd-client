@@ -10,6 +10,7 @@ pub mod faults;
 pub mod flash_lock;
 pub mod log_reader;
 pub mod operations;
+pub mod package;
 pub mod paths;
 pub mod secrets;
 pub mod settings;

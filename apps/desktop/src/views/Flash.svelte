@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
-  import { api, errorText } from "../lib/api";
+  import { api, errorText, type PackageInfo } from "../lib/api";
+  import { hexSpan } from "../lib/batch";
   import Batch from "./Batch.svelte";
   import { refreshSummary, vehicle } from "../lib/connection.svelte";
   import { parseEntity, prefs, flashTargets } from "../lib/settings.svelte";
@@ -193,10 +194,23 @@
     if (p) packagePath = p;
   }
 
-  function requestStart() {
-    if (prefs.value?.flash.confirm ?? true) confirming = true;
-    else start();
+  let pkgInfo = $state<PackageInfo | null>(null);
+  let pkgError = $state<string | null>(null);
+
+  async function requestStart() {
+    if (!(prefs.value?.flash.confirm ?? true)) return start();
+    pkgInfo = null;
+    pkgError = null;
+    confirming = true;
+    try {
+      pkgInfo = await api.packageInfo(packagePath);
+    } catch (e) {
+      pkgError = errorText(e);
+    }
   }
+
+  const uploadPath = $derived(`${uploadKind}s/${uploadId.trim()}/bulk-data/${category.trim() || "updates"}`);
+  const updatesPath = $derived(updatesOn.trim() ? `${updatesOn.trim()}/updates` : "updates (vehicle level)");
 
   async function start() {
     confirming = false;
@@ -338,9 +352,30 @@
           Flash <strong>{packageName}</strong> to <strong>{targetEntity.trim()}</strong>{#if installedVersion}, which has <code>{installedVersion}</code> installed{/if}?
           The ECU is reprogrammed; once flashing has started it cannot be stopped from here.
         </p>
+        <dl class="facts">
+          <dt>Target</dt><dd><code>{targetEntity.trim()}</code>{#if expectVersion.trim()}, expect <code>{expectVersion.trim()}</code> after{/if}</dd>
+          <dt>Installed</dt><dd>{#if installedVersion}<code>{installedVersion}</code>{:else}unknown{/if}</dd>
+          {#if pkgInfo}
+            <dt>Size</dt><dd>{formatBytes(pkgInfo.size)} ({pkgInfo.size.toLocaleString()} bytes)</dd>
+            <dt>SHA-256</dt><dd><code class="hash">{pkgInfo.sha256}</code></dd>
+            {#if pkgInfo.hex}
+              <dt>Intel HEX</dt><dd>valid, {pkgInfo.hex.records} records, {hexSpan(pkgInfo.hex)}</dd>
+            {/if}
+          {:else if !pkgError}
+            <dt>Package</dt><dd>checking…</dd>
+          {/if}
+          <dt>Upload to</dt><dd><code>{uploadPath}</code></dd>
+          <dt>Updates on</dt><dd><code>{updatesPath}</code>, {mode === "automated" ? "automated" : "prepare, then execute"}</dd>
+          {#if fileSignature.trim()}<dt>Signature</dt><dd><code class="hash">{fileSignature.trim()}</code></dd>{/if}
+        </dl>
+        {#if pkgError}<p class="error-text">{pkgError}</p>{/if}
+        {#if pkgInfo?.hexError && (prefs.value?.flash.validateHex ?? true)}
+          <p class="error-text">Not valid Intel HEX: {pkgInfo.hexError}</p>
+        {/if}
         <div class="actions">
           <button onclick={() => (confirming = false)}>Cancel</button>
-          <button class="primary" onclick={start}>Flash now</button>
+          <button class="primary" onclick={start}
+            disabled={!!pkgError || (!!pkgInfo?.hexError && (prefs.value?.flash.validateHex ?? true))}>Flash now</button>
         </div>
       </div>
     {/if}
@@ -664,4 +699,8 @@
   .mini { height: 24px; padding: 0 10px; font-size: 11.5px; }
   .log li.detail .text { font-family: var(--mono); font-size: 11px; color: var(--c-muted); word-break: break-all; }
   .log li.detail .tick { width: 5px; height: 5px; margin: 7px 2px 0; opacity: 0.35; }
+  .facts { display: grid; grid-template-columns: max-content 1fr; gap: 3px 12px; margin: 0; font-size: 12px; }
+  .facts dt { color: var(--c-muted); }
+  .facts dd { margin: 0; min-width: 0; }
+  .facts .hash { word-break: break-all; font-size: 11px; }
 </style>

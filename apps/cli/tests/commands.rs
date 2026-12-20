@@ -694,6 +694,11 @@ async fn flash_blocks_flashes_each_block_of_an_archive_in_order() {
         })
         .mount(&s)
         .await;
+    Mock::given(method("GET"))
+        .and(path("/sovd/v1/updates"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "items": [] })))
+        .mount(&s)
+        .await;
     let set = Arc::clone(&phases);
     Mock::given(method("PUT"))
         .and(path_regex(r"^/sovd/v1/updates/[^/]+/(prepare|execute)$"))

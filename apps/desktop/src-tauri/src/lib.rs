@@ -95,6 +95,7 @@ pub fn run() {
             commands::flash::flash_start,
             commands::flash::flash_cancel,
             commands::flash::component_software_version,
+            commands::flash::package_info,
             commands::updates::list_updates,
             commands::updates::delete_update,
             commands::updates::prune_updates,
