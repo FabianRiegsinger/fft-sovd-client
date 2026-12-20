@@ -62,13 +62,33 @@ pub struct FlashPlan {
     /// Give up on a phase after this many seconds without reaching a final state.
     #[serde(default)]
     pub phase_timeout_secs: Option<u64>,
+    /// While waiting for a phase, keep retrying failed status requests
+    /// (timeouts, connection errors, `5xx`) for this many seconds before
+    /// giving up. The ECU keeps flashing when only the connection drops.
+    #[serde(default = "default_lost_contact_secs")]
+    pub lost_contact_secs: u64,
+    /// Remove the registered update and the uploaded file from the server
+    /// when the flow fails or is cancelled before `execute` starts, or when
+    /// the server reports the update as failed.
+    #[serde(default = "default_true")]
+    pub cleanup: bool,
 }
+
+/// How many polls in a row may answer `404` before the flow gives up.
+/// Right after the `PUT` some servers need a moment to create the status.
+pub const MAX_MISSING_STATUS_POLLS: u32 = 10;
 
 fn default_category() -> String {
     "updates".into()
 }
 fn default_poll_ms() -> u64 {
     1000
+}
+fn default_lost_contact_secs() -> u64 {
+    120
+}
+fn default_true() -> bool {
+    true
 }
 
 /// The step the flow is in.
@@ -128,8 +148,18 @@ pub enum FlashError {
     Timeout { phase: UpdatePhase, secs: u64 },
     #[error("an update with id {0:?} is already registered on the server; use another update id")]
     UpdateExists(String),
-    #[error("cancelled; the server may still be running the update")]
+    #[error("cancelled before flashing started")]
     Cancelled,
+    #[error("stopped watching during {phase:?}; the ECU may still be flashing. Check the update status before flashing again")]
+    Detached { phase: UpdatePhase },
+    #[error("lost contact with the server for {secs} s during {phase:?} ({last}); the ECU may still be flashing. Check the update status before flashing again")]
+    LostContact {
+        phase: UpdatePhase,
+        secs: u64,
+        last: String,
+    },
+    #[error("the server has no status for update {id:?} ({polls} polls answered 404)")]
+    StatusMissing { id: String, polls: u32 },
     #[error("could not read the package: {0}")]
     Package(#[from] std::io::Error),
 }
@@ -154,6 +184,10 @@ struct Reporter {
     sink: EventSink,
     update_id: Option<String>,
     started: Instant,
+    /// The uploaded file, once the server stored it.
+    uploaded: Option<crate::updates::BulkDataRef>,
+    /// `execute` (or `automated`) was requested: the ECU may be writing.
+    execute_started: bool,
 }
 
 fn millis(since: Instant) -> u64 {
@@ -219,8 +253,15 @@ pub async fn run_flash(
         sink: on_event,
         update_id: None,
         started: Instant::now(),
+        uploaded: None,
+        execute_started: false,
     };
     let result = run_inner(client, plan, &cancel, &mut rep).await;
+    if let Err(e) = &result {
+        if plan.cleanup {
+            clean_up(client, plan, &rep, e).await;
+        }
+    }
     let total = secs(rep.started.elapsed());
     match &result {
         Ok(_) => rep.detail(
@@ -241,12 +282,9 @@ pub async fn run_flash(
             Some(100.0),
             Some("Update completed".into()),
         ),
-        Err(FlashError::Cancelled) => rep.emit(
-            FlashStage::Cancelled,
-            0.0,
-            None,
-            Some(FlashError::Cancelled.to_string()),
-        ),
+        Err(e @ (FlashError::Cancelled | FlashError::Detached { .. })) => {
+            rep.emit(FlashStage::Cancelled, 0.0, None, Some(e.to_string()));
+        }
         Err(e) => rep.emit(FlashStage::Failed, 0.0, None, Some(e.to_string())),
     }
     result
@@ -369,6 +407,7 @@ async fn run_inner(
         })?,
         () = cancel.cancelled() => return Err(FlashError::Cancelled),
     };
+    rep.uploaded = Some(bulk.clone());
     let took = t.elapsed();
     // Precision loss is fine for a throughput figure.
     #[allow(clippy::cast_precision_loss)]
@@ -476,8 +515,11 @@ async fn run_inner(
                 updates_entity.as_ref(),
                 &update_id,
                 UpdatePhase::Prepare,
-                poll,
-                timeout,
+                Wait {
+                    poll,
+                    timeout_secs: timeout,
+                    lost_contact_secs: plan.lost_contact_secs,
+                },
                 cancel,
                 rep,
             )
@@ -495,7 +537,9 @@ async fn run_inner(
                     client.base_url()
                 ),
             );
+            check_cancel(cancel)?;
             let t = Instant::now();
+            rep.execute_started = true;
             client
                 .execute_update(updates_entity.as_ref(), &update_id)
                 .await
@@ -508,8 +552,11 @@ async fn run_inner(
                 updates_entity.as_ref(),
                 &update_id,
                 UpdatePhase::Execute,
-                poll,
-                timeout,
+                Wait {
+                    poll,
+                    timeout_secs: timeout,
+                    lost_contact_secs: plan.lost_contact_secs,
+                },
                 cancel,
                 rep,
             )
@@ -530,6 +577,7 @@ async fn run_inner(
                 ),
             );
             let t = Instant::now();
+            rep.execute_started = true;
             client
                 .automated_update(updates_entity.as_ref(), &update_id)
                 .await
@@ -543,8 +591,11 @@ async fn run_inner(
                 updates_entity.as_ref(),
                 &update_id,
                 UpdatePhase::Execute,
-                poll,
-                timeout,
+                Wait {
+                    poll,
+                    timeout_secs: timeout,
+                    lost_contact_secs: plan.lost_contact_secs,
+                },
                 cancel,
                 rep,
             )
@@ -559,31 +610,67 @@ async fn run_inner(
     Ok(update_id)
 }
 
+/// How [`wait_for_phase`] polls.
+#[derive(Debug, Clone, Copy)]
+struct Wait {
+    poll: Duration,
+    timeout_secs: Option<u64>,
+    lost_contact_secs: u64,
+}
+
 /// Polls the status until `until` completes. A prepare that completes while
 /// waiting for execute (automated mode) is reported and polling continues.
-#[allow(clippy::too_many_arguments)]
+///
+/// Transient request errors are retried with growing pauses (up to
+/// `lost_contact_secs`), a missing status up to [`MAX_MISSING_STATUS_POLLS`]
+/// times in a row. Cancelling while `execute` may run ends with
+/// [`FlashError::Detached`], since the ECU keeps going.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one polling loop with its error cases"
+)]
 async fn wait_for_phase(
     client: &SovdClient,
     entity: Option<&EntityRef>,
     id: &str,
     until: UpdatePhase,
-    poll: Duration,
-    timeout_secs: Option<u64>,
+    wait: Wait,
     cancel: &CancellationToken,
     rep: &Reporter,
 ) -> Result<(), FlashError> {
     let started = Instant::now();
     let mut last_seen: Option<String> = None;
     let mut polls: u32 = 0;
+    let mut missing: u32 = 0;
+    // When the current run of failed requests began, and how many there were.
+    let mut lost_since: Option<Instant> = None;
+    let mut failures: u32 = 0;
+    let stage = if until == UpdatePhase::Prepare {
+        FlashStage::Preparing
+    } else {
+        FlashStage::Executing
+    };
+    let stopped = || {
+        if rep.execute_started {
+            FlashError::Detached { phase: until }
+        } else {
+            FlashError::Cancelled
+        }
+    };
     loop {
         polls = polls.saturating_add(1);
-        let stage = if until == UpdatePhase::Prepare {
-            FlashStage::Preparing
-        } else {
-            FlashStage::Executing
-        };
+        let mut pause = wait.poll;
         match client.update_status(entity, id).await {
             Ok(status) => {
+                if lost_since.take().is_some() {
+                    rep.detail(
+                        stage,
+                        0.0,
+                        format!("Contact with the server is back after {failures} failed requests"),
+                    );
+                    failures = 0;
+                }
+                missing = 0;
                 report_status(rep, &status);
                 let seen = status_line(&status);
                 if last_seen.as_deref() != Some(seen.as_str()) {
@@ -620,18 +707,117 @@ async fn wait_for_phase(
                 }
             }
             // Right after the PUT the status resource can briefly be missing.
-            Err(e) if e.is_not_found() => {}
+            Err(e) if e.is_not_found() => {
+                missing = missing.saturating_add(1);
+                rep.detail(
+                    stage,
+                    0.0,
+                    format!("GET status (poll {polls}): 404, no status yet ({missing}/{MAX_MISSING_STATUS_POLLS})"),
+                );
+                if missing >= MAX_MISSING_STATUS_POLLS {
+                    return Err(FlashError::StatusMissing {
+                        id: id.to_owned(),
+                        polls: missing,
+                    });
+                }
+            }
+            Err(e) if e.is_transient() => {
+                let since = *lost_since.get_or_insert_with(Instant::now);
+                failures = failures.saturating_add(1);
+                let lost = since.elapsed();
+                if lost >= Duration::from_secs(wait.lost_contact_secs) {
+                    return Err(FlashError::LostContact {
+                        phase: until,
+                        secs: lost.as_secs(),
+                        last: e.to_string(),
+                    });
+                }
+                pause = backoff(wait.poll, failures);
+                (rep.sink)(FlashEvent {
+                    stage,
+                    overall_percent: overall(phase_range(until).1, 0.0),
+                    stage_percent: None,
+                    message: Some(format!(
+                        "Lost contact with the server, retrying ({failures})"
+                    )),
+                    bytes_sent: None,
+                    bytes_total: None,
+                    entities: Vec::new(),
+                    update_id: rep.update_id.clone(),
+                    elapsed_ms: millis(rep.started),
+                    detail: None,
+                });
+                rep.detail(
+                    stage,
+                    0.0,
+                    format!(
+                        "GET status (poll {polls}) failed: {e}; retry {failures} in {}",
+                        secs(pause)
+                    ),
+                );
+            }
             Err(source) => return Err(FlashError::Request { stage, source }),
         }
-        if let Some(secs) = timeout_secs {
+        if let Some(secs) = wait.timeout_secs {
             if started.elapsed() > Duration::from_secs(secs) {
                 return Err(FlashError::Timeout { phase: until, secs });
             }
         }
         tokio::select! {
-            () = tokio::time::sleep(poll) => {}
-            () = cancel.cancelled() => return Err(FlashError::Cancelled),
+            () = tokio::time::sleep(pause) => {}
+            () = cancel.cancelled() => return Err(stopped()),
         }
+    }
+}
+
+/// The pause before retry `n` (1-based): the poll interval doubled per
+/// failure, at most 15 s.
+fn backoff(poll: Duration, n: u32) -> Duration {
+    let factor = 1u32 << n.saturating_sub(1).min(5);
+    poll.saturating_mul(factor).min(Duration::from_secs(15))
+}
+
+/// Removes what a failed or cancelled flow left on the server, unless the
+/// ECU may still be using it. Failures are only logged.
+async fn clean_up(client: &SovdClient, plan: &FlashPlan, rep: &Reporter, err: &FlashError) {
+    let may_be_running = rep.execute_started
+        && match err {
+            FlashError::PhaseFailed { .. } => false,
+            FlashError::Request { source, .. } => source.is_transient(),
+            _ => true,
+        };
+    let stage = FlashStage::Executing;
+    if may_be_running {
+        rep.detail(
+            stage,
+            0.0,
+            "Left the update and its file on the server: the ECU may still be using them",
+        );
+        return;
+    }
+    if let Some(id) = &rep.update_id {
+        let r = client.delete_update(plan.updates_entity.as_ref(), id).await;
+        rep.detail(
+            stage,
+            0.0,
+            match r {
+                Ok(()) => format!("Cleanup: deleted update {id}"),
+                Err(e) => format!("Cleanup: could not delete update {id}: {e}"),
+            },
+        );
+    }
+    if let Some(file) = &rep.uploaded {
+        let r = client
+            .delete_bulk_data(&plan.upload_to, &file.category, &file.id)
+            .await;
+        rep.detail(
+            stage,
+            0.0,
+            match r {
+                Ok(()) => format!("Cleanup: deleted {}", file.uri()),
+                Err(e) => format!("Cleanup: could not delete {}: {e}", file.uri()),
+            },
+        );
     }
 }
 

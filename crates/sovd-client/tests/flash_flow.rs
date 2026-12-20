@@ -6,7 +6,9 @@
     clippy::unwrap_used,
     clippy::indexing_slicing,
     clippy::float_cmp,
-    clippy::await_holding_lock
+    clippy::await_holding_lock,
+    clippy::struct_excessive_bools,
+    clippy::arithmetic_side_effects
 )]
 
 use std::collections::HashMap;
@@ -16,10 +18,10 @@ use std::time::Duration;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
-use axum::routing::{get, post, put};
+use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use serde_json::{json, Value};
-use sovd_client::flash::{run_flash, FlashEvent, FlashMode, FlashPlan, FlashStage};
+use sovd_client::flash::{run_flash, FlashError, FlashEvent, FlashMode, FlashPlan, FlashStage};
 use sovd_client::{EntityRef, SovdClient};
 use tokio_util::sync::CancellationToken;
 
@@ -31,6 +33,16 @@ struct Mock {
     script: HashMap<String, Vec<Value>>,
     fail_execute: bool,
     hang: bool,
+    /// Execute never finishes.
+    hang_execute: bool,
+    /// Status answers 503 this many times before answering normally.
+    flaky: u32,
+    /// Status always answers 503.
+    down: bool,
+    /// Phases are accepted but never get a status (404 forever).
+    no_status: bool,
+    /// Ids removed with DELETE: `update:{id}` and `bulk:{cat}/{id}`.
+    deleted: Vec<String>,
 }
 
 type S = Arc<Mutex<Mock>>;
@@ -79,7 +91,13 @@ async fn phase(State(s): State<S>, Path((id, phase)): Path<(String, String)>) ->
     if !m.manifests.contains_key(&id) {
         return StatusCode::NOT_FOUND;
     }
+    if m.no_status {
+        return StatusCode::ACCEPTED;
+    }
     let script = match (phase.as_str(), m.fail_execute, m.hang) {
+        ("execute", _, _) if m.hang_execute => {
+            vec![json!({"phase":"execute","status":"inProgress","progress":20})]
+        }
         (_, _, true) => vec![json!({"phase":"prepare","status":"inProgress","progress":10})],
         ("prepare", _, _) => vec![
             json!({"phase":"prepare","status":"pending"}),
@@ -101,6 +119,13 @@ async fn phase(State(s): State<S>, Path((id, phase)): Path<(String, String)>) ->
 
 async fn status(State(s): State<S>, Path(id): Path<String>) -> Result<Json<Value>, StatusCode> {
     let mut m = s.lock().unwrap();
+    if m.down {
+        return Err(StatusCode::SERVICE_UNAVAILABLE);
+    }
+    if m.flaky > 0 {
+        m.flaky -= 1;
+        return Err(StatusCode::SERVICE_UNAVAILABLE);
+    }
     let script = m.script.get_mut(&id).ok_or(StatusCode::NOT_FOUND)?;
     let v = if script.len() > 1 {
         script.remove(0)
@@ -110,10 +135,32 @@ async fn status(State(s): State<S>, Path(id): Path<String>) -> Result<Json<Value
     Ok(Json(v))
 }
 
+async fn delete_update(State(s): State<S>, Path(id): Path<String>) -> StatusCode {
+    let mut m = s.lock().unwrap();
+    m.manifests.remove(&id);
+    m.deleted.push(format!("update:{id}"));
+    StatusCode::NO_CONTENT
+}
+
+async fn delete_bulk(
+    State(s): State<S>,
+    Path((_app, cat, id)): Path<(String, String, String)>,
+) -> StatusCode {
+    let mut m = s.lock().unwrap();
+    m.bulk.remove(&format!("{cat}/{id}"));
+    m.deleted.push(format!("bulk:{cat}/{id}"));
+    StatusCode::NO_CONTENT
+}
+
 async fn serve(mock: Mock) -> (String, S) {
     let state: S = Arc::new(Mutex::new(mock));
     let app = Router::new()
         .route("/sovd/v1/apps/{app}/bulk-data/{cat}", post(upload))
+        .route(
+            "/sovd/v1/apps/{app}/bulk-data/{cat}/{id}",
+            delete(delete_bulk),
+        )
+        .route("/sovd/v1/updates/{id}", delete(delete_update))
         .route("/sovd/v1/updates", get(list).post(register))
         .route("/sovd/v1/updates/{id}/status", get(status))
         .route("/sovd/v1/updates/{id}/{phase}", put(phase))
@@ -140,6 +187,8 @@ fn plan(pkg: &std::path::Path, mode: FlashMode) -> FlashPlan {
         mode,
         poll_interval_ms: 100,
         phase_timeout_secs: Some(5),
+        lost_contact_secs: 2,
+        cleanup: true,
     }
 }
 
@@ -354,4 +403,152 @@ async fn reusing_an_explicit_id_reports_a_clear_error() {
         matches!(err, sovd_client::flash::FlashError::UpdateExists(ref id) if id == "firmware-v1"),
         "{err}"
     );
+}
+
+async fn flash_with(
+    mock: Mock,
+    cancel_after: Option<u64>,
+) -> (Result<String, FlashError>, Vec<FlashEvent>, S) {
+    let (base, state) = serve(mock).await;
+    let client = SovdClient::builder().base_url(base).build().unwrap();
+    let pkg = package(b"fw");
+    let (events, sink) = collector();
+    let cancel = CancellationToken::new();
+    if let Some(ms) = cancel_after {
+        let c2 = cancel.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(ms)).await;
+            c2.cancel();
+        });
+    }
+    let r = run_flash(
+        &client,
+        &plan(pkg.path(), FlashMode::Stepwise),
+        cancel,
+        sink,
+    )
+    .await;
+    let ev = events.lock().unwrap().clone();
+    (r, ev, state)
+}
+
+#[tokio::test]
+async fn transient_status_errors_are_retried() {
+    let (r, events, state) = flash_with(
+        Mock {
+            flaky: 3,
+            ..Default::default()
+        },
+        None,
+    )
+    .await;
+    assert_eq!(r.unwrap(), "firmware-v1");
+    assert!(events.iter().any(|e| e
+        .message
+        .as_deref()
+        .is_some_and(|m| m.starts_with("Lost contact"))));
+    assert_eq!(state.lock().unwrap().deleted, Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn lasting_outage_before_execute_reports_lost_contact_and_cleans_up() {
+    // Prepare never answers: nothing was executed, so cleanup runs.
+    let (r, _, state) = flash_with(
+        Mock {
+            down: true,
+            ..Default::default()
+        },
+        None,
+    )
+    .await;
+    let err = r.unwrap_err();
+    assert!(matches!(err, FlashError::LostContact { .. }), "{err}");
+    assert!(err.to_string().contains("may still be flashing"));
+    let deleted = state.lock().unwrap().deleted.clone();
+    assert!(
+        deleted.contains(&"update:firmware-v1".to_owned()),
+        "{deleted:?}"
+    );
+}
+
+#[tokio::test]
+async fn missing_status_gives_up_after_a_few_polls() {
+    let (r, _, _) = flash_with(
+        Mock {
+            no_status: true,
+            ..Default::default()
+        },
+        None,
+    )
+    .await;
+    let err = r.unwrap_err();
+    assert!(
+        matches!(err, FlashError::StatusMissing { polls, .. } if polls == sovd_client::flash::MAX_MISSING_STATUS_POLLS),
+        "{err}"
+    );
+}
+
+#[tokio::test]
+async fn cancel_before_execute_cleans_up() {
+    let (r, _, state) = flash_with(
+        Mock {
+            hang: true,
+            ..Default::default()
+        },
+        Some(400),
+    )
+    .await;
+    assert!(matches!(r.unwrap_err(), FlashError::Cancelled));
+    let st = state.lock().unwrap();
+    assert!(
+        st.deleted.contains(&"update:firmware-v1".to_owned()),
+        "{:?}",
+        st.deleted
+    );
+    assert!(
+        st.deleted.contains(&"bulk:updates/firmware-v1".to_owned()),
+        "{:?}",
+        st.deleted
+    );
+}
+
+#[tokio::test]
+async fn cancel_during_execute_detaches_and_keeps_the_update() {
+    let (r, events, state) = flash_with(
+        Mock {
+            hang_execute: true,
+            ..Default::default()
+        },
+        Some(900),
+    )
+    .await;
+    let err = r.unwrap_err();
+    assert!(matches!(err, FlashError::Detached { .. }), "{err}");
+    assert_eq!(events.last().unwrap().stage, FlashStage::Cancelled);
+    assert!(events
+        .last()
+        .unwrap()
+        .message
+        .as_deref()
+        .unwrap()
+        .contains("may still be flashing"));
+    assert_eq!(state.lock().unwrap().deleted, Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn failed_execute_cleans_up() {
+    let (r, _, state) = flash_with(
+        Mock {
+            fail_execute: true,
+            ..Default::default()
+        },
+        None,
+    )
+    .await;
+    assert!(matches!(r.unwrap_err(), FlashError::PhaseFailed { .. }));
+    assert!(state
+        .lock()
+        .unwrap()
+        .deleted
+        .contains(&"update:firmware-v1".to_owned()));
 }

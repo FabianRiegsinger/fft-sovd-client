@@ -248,6 +248,8 @@ impl BatchPlan {
             mode,
             poll_interval_ms: own.poll_ms.or(dflt.poll_ms).unwrap_or(fallback.poll_ms),
             phase_timeout_secs: (timeout > 0).then_some(timeout),
+            lost_contact_secs: fallback.lost_contact_secs,
+            cleanup: fallback.cleanup,
         })
     }
 }
@@ -354,6 +356,7 @@ fn ms(t: Instant) -> u64 {
 /// after (when `check_version`), and then fails if it does not match the step's
 /// `expect`. After a failure the rest are skipped unless `continue_on_error`.
 /// Cancelling stops the running step and skips the rest.
+#[allow(clippy::too_many_lines, reason = "one loop over the steps")]
 pub async fn run_batch(
     client: &SovdClient,
     plans: &[FlashPlan],
@@ -428,6 +431,9 @@ pub async fn run_batch(
             },
             Err(sovd_client::flash::FlashError::Cancelled) => {
                 (StepStatus::Cancelled, None, Some("cancelled".into()))
+            }
+            Err(e @ sovd_client::flash::FlashError::Detached { .. }) => {
+                (StepStatus::Cancelled, None, Some(e.to_string()))
             }
             Err(e) => (StepStatus::Failed, None, Some(e.to_string())),
         };

@@ -203,6 +203,8 @@
         mode,
         pollIntervalMs: prefs.value?.flash.pollMs ?? 1000,
         phaseTimeoutSecs: prefs.value?.flash.phaseTimeoutSecs || null,
+        lostContactSecs: prefs.value?.flash.lostContactSecs ?? 120,
+        cleanup: prefs.value?.flash.cleanup ?? true,
       });
     } catch (e) {
       current = null;
@@ -319,9 +321,16 @@
     <div class="actions">
       {#if startError}<span class="error-text">{startError}</span>{/if}
       {#if running}
-        <button class="secondary" onclick={cancel} disabled={cancelling}>
-          {cancelling ? "Stopping…" : "Cancel"}
-        </button>
+        {#if current?.stage === "executing"}
+          <button class="secondary" onclick={cancel} disabled={cancelling}
+            title="The ECU keeps flashing; the app only stops following it">
+            {cancelling ? "Stopping…" : "Stop watching"}
+          </button>
+        {:else}
+          <button class="secondary" onclick={cancel} disabled={cancelling}>
+            {cancelling ? "Stopping…" : "Cancel"}
+          </button>
+        {/if}
       {:else}
         <button class="primary" onclick={requestStart} disabled={!canStart}>Start flashing</button>
       {/if}

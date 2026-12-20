@@ -136,7 +136,9 @@ fft-sovd flash fw.bin --target bcm --upload-to apps/update-example
 | `--id` / `--name` | unique id from the file name / the id | Update id and display name |
 | `--automated` / `--stepwise` | `flash.mode` setting (stepwise) | One `automated` call, or `prepare` + `execute` |
 | `--poll-ms` | `1000` | Status poll interval |
-| `--phase-timeout` | none | Give up on a phase after this many seconds |
+| `--phase-timeout` | `flash.phaseTimeoutSecs` (1800) | Give up on a phase after this many seconds; `0` waits forever |
+| `--lost-contact` | `flash.lostContactSecs` (120) | Keep retrying failed status requests (timeouts, connection errors, `5xx`) this long before reporting lost contact |
+| `--no-cleanup` | `flash.cleanup` (clean up) | Leave the registered update and the uploaded file on the server after a failed or cancelled flash |
 | `--no-version-check` | off | Skip reading the target's `sw.version` before and after |
 | `-v`, `--verbose` | off | Also print every request, the package hash, each status change and phase timings |
 
@@ -153,8 +155,20 @@ every progress event is one JSON object per line:
 Events also carry `elapsedMs` (since the flow started); verbose lines are extra
 events with a `detail` field, whose other fields repeat the last progress.
 `stage` is one of `hashing`, `uploading`, `registering`, `preparing`,
-`executing`, `completed`, `failed`, `cancelled`. Ctrl-C stops waiting; the
-server may still finish the update.
+`executing`, `completed`, `failed`, `cancelled`.
+
+What happens when things go wrong:
+
+- **The server stops answering** while a phase runs: the status is polled
+  again with growing pauses (up to 15 s). After `--lost-contact` seconds the
+  flash ends as failed with "lost contact", since the ECU may still be
+  flashing. Check `fft-sovd updates show <id>` before flashing again.
+- **The status stays missing** (404) for 10 polls in a row: the flash fails.
+- **Ctrl-C before `execute`** cancels the flash and removes the update and
+  the uploaded file from the server.
+- **Ctrl-C during `execute`** only stops watching: the ECU keeps flashing, so
+  the update is left on the server.
+- **The server reports a failed phase**: the update and file are removed.
 
 ## Batch flashing
 

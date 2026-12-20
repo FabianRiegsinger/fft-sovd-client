@@ -23,6 +23,8 @@ export interface Settings {
     mode: "stepwise" | "automated";
     pollMs: number;
     phaseTimeoutSecs: number;
+    lostContactSecs: number;
+    cleanup: boolean;
     confirm: boolean;
     checkVersion: boolean;
     /** Block sets: regex whose `block` group (or first group) is the hex block id; "" = built-in. */

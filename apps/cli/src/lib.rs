@@ -505,6 +505,7 @@ pub enum LogCategory {
 }
 
 #[derive(Debug, Args)]
+#[allow(clippy::struct_excessive_bools, reason = "command-line switches")]
 pub struct FlashArgs {
     /// The package file.
     pub package: std::path::PathBuf,
@@ -537,9 +538,17 @@ pub struct FlashArgs {
     /// Time between status polls, in milliseconds. [default: flash.pollMs, else 1000]
     #[arg(long)]
     pub poll_ms: Option<u64>,
-    /// Give up on a phase after this many seconds. [default: flash.phaseTimeoutSecs; 0 = never]
+    /// Give up on a phase after this many seconds. [default: flash.phaseTimeoutSecs, else 1800; 0 = never]
     #[arg(long)]
     pub phase_timeout: Option<u64>,
+    /// Keep retrying failed status requests for this many seconds before
+    /// reporting lost contact. [default: flash.lostContactSecs, else 120]
+    #[arg(long)]
+    pub lost_contact: Option<u64>,
+    /// Leave the registered update and uploaded file on the server after a
+    /// failed or cancelled flash. [default: flash.cleanup, else clean up]
+    #[arg(long)]
+    pub no_cleanup: bool,
     /// Do not read the target's sw.version before and after flashing.
     #[arg(long)]
     pub no_version_check: bool,
