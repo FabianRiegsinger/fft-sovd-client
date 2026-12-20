@@ -593,9 +593,8 @@ async fn valid_hex_flashes_with_a_given_signature() {
         st.manifests["firmware-v1"]["targets"][0]["file_signature"],
         "vendor:abc"
     );
-    assert!(events
-        .lock()
-        .unwrap()
-        .iter()
-        .any(|e| e.detail.as_deref().is_some_and(|d| d.starts_with("Intel HEX OK"))));
+    assert!(events.lock().unwrap().iter().any(|e| e
+        .detail
+        .as_deref()
+        .is_some_and(|d| d.starts_with("Intel HEX OK"))));
 }

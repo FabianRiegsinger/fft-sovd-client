@@ -787,14 +787,28 @@ mod tests {
     #[test]
     fn flags_invalid_hex_and_overlaps() {
         let dir = tempfile::tempdir().unwrap();
-        fs::write(dir.path().join("b_0x01.hex"), ":0400000001020304F2\n:00000001FF\n").unwrap();
-        fs::write(dir.path().join("b_0x02.hex"), ":0400020001020304F0\n:00000001FF\n").unwrap();
+        fs::write(
+            dir.path().join("b_0x01.hex"),
+            ":0400000001020304F2\n:00000001FF\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("b_0x02.hex"),
+            ":0400020001020304F0\n:00000001FF\n",
+        )
+        .unwrap();
         fs::write(dir.path().join("b_0x03.hex"), ":0400100001020304E2\n").unwrap();
         let set = BlockSet::open(dir.path(), &rules()).unwrap();
         assert!(!set.ready());
         let problems = set.problems.join("; ");
-        assert!(problems.contains("addresses overlap with b_0x02.hex"), "{problems}");
-        assert!(problems.contains("b_0x03.hex: not valid Intel HEX"), "{problems}");
+        assert!(
+            problems.contains("addresses overlap with b_0x02.hex"),
+            "{problems}"
+        );
+        assert!(
+            problems.contains("b_0x03.hex: not valid Intel HEX"),
+            "{problems}"
+        );
         let off = BlockRules {
             validate_hex: false,
             ..rules()
@@ -902,8 +916,14 @@ mod tests {
         tar_gz(
             &archive,
             &[
-                ("release/ECU_0x02.hex", b":0400000001020304F2\n:00000001FF\n"),
-                ("release/ECU_0x01.hex", b":0400040001020304EE\n:00000001FF\n"),
+                (
+                    "release/ECU_0x02.hex",
+                    b":0400000001020304F2\n:00000001FF\n",
+                ),
+                (
+                    "release/ECU_0x01.hex",
+                    b":0400040001020304EE\n:00000001FF\n",
+                ),
                 ("release/._ECU_0x01.hex", b"junk"),
             ],
         );
