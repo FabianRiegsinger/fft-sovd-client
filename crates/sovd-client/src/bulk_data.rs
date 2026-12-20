@@ -18,7 +18,7 @@ use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use tokio::io::AsyncWriteExt;
 
-use crate::client::SovdClient;
+use crate::client::{with, SovdClient};
 use crate::entity::EntityRef;
 use crate::error::{Error, Result};
 use crate::models::GenericError;
@@ -68,20 +68,13 @@ enum CategoryItem {
     Object { id: String },
 }
 
-fn segments<'a>(entity: &'a EntityRef, tail: &[&'a str]) -> Vec<&'a str> {
-    let mut s = entity.segments();
-    s.push("bulk-data");
-    s.extend_from_slice(tail);
-    s
-}
-
 impl SovdClient {
     /// `GET {entity}/bulk-data`: the categories the entity stores files in.
     ///
     /// # Errors
     /// Request, status or decode errors; 404 when the entity has no bulk data.
     pub async fn bulk_data_categories(&self, entity: &EntityRef) -> Result<Vec<String>> {
-        let items: Vec<CategoryItem> = self.list(&segments(entity, &[]), &[]).await?;
+        let items: Vec<CategoryItem> = self.list(&with(entity, &["bulk-data"]), &[]).await?;
         Ok(items
             .into_iter()
             .map(|i| match i {
@@ -99,7 +92,8 @@ impl SovdClient {
         entity: &EntityRef,
         category: &str,
     ) -> Result<Vec<BulkDataDescriptor>> {
-        self.list(&segments(entity, &[category]), &[]).await
+        self.list(&with(entity, &["bulk-data", category]), &[])
+            .await
     }
 
     /// `GET {entity}/bulk-data/{category}/{id}`: streams the file to `dest`
@@ -117,24 +111,11 @@ impl SovdClient {
         dest: &Path,
         on_progress: Option<&(dyn Fn(u64, Option<u64>) + Send + Sync)>,
     ) -> Result<u64> {
-        let url = self.url(&segments(entity, &[category, id]))?;
-        let resp = self
+        let url = self.url(&with(entity, &["bulk-data", category, id]))?;
+        let req = self
             .request(Method::GET, url)
-            .header(reqwest::header::ACCEPT, "*/*")
-            .send()
-            .await
-            .map_err(Error::Transport)?;
-        let status = resp.status();
-        if !status.is_success() {
-            let bytes = resp.bytes().await.map_err(Error::Transport)?;
-            let body = serde_json::from_slice::<GenericError>(&bytes)
-                .ok()
-                .map(Box::new);
-            let raw = body
-                .is_none()
-                .then(|| String::from_utf8_lossy(&bytes).into_owned());
-            return Err(Error::Status { status, body, raw });
-        }
+            .header(reqwest::header::ACCEPT, "*/*");
+        let resp = self.send(req).await?;
         let total = resp.content_length();
         let result = async {
             let mut file = tokio::fs::File::create(dest).await?;
@@ -171,7 +152,7 @@ impl SovdClient {
         category: &str,
         id: &str,
     ) -> Result<()> {
-        let url = self.url(&segments(entity, &[category, id]))?;
+        let url = self.url(&with(entity, &["bulk-data", category, id]))?;
         self.send_empty(self.request(Method::DELETE, url)).await
     }
 
@@ -185,23 +166,9 @@ impl SovdClient {
         entity: &EntityRef,
         category: &str,
     ) -> Result<DeleteBulkDataResult> {
-        let url = self.url(&segments(entity, &[category]))?;
-        let resp = self
-            .request(Method::DELETE, url)
-            .send()
-            .await
-            .map_err(Error::Transport)?;
-        let status = resp.status();
-        let bytes = resp.bytes().await.map_err(Error::Transport)?;
-        if !status.is_success() {
-            let body = serde_json::from_slice::<GenericError>(&bytes)
-                .ok()
-                .map(Box::new);
-            let raw = body
-                .is_none()
-                .then(|| String::from_utf8_lossy(&bytes).into_owned());
-            return Err(Error::Status { status, body, raw });
-        }
+        let url = self.url(&with(entity, &["bulk-data", category]))?;
+        let resp = self.send(self.request(Method::DELETE, url)).await?;
+        let bytes = resp.bytes().await.map_err(|e| self.transport(e))?;
         // 204 or an empty body: the server did not say what it deleted.
         Ok(serde_json::from_slice(&bytes).unwrap_or_default())
     }

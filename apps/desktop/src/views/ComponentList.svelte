@@ -2,7 +2,7 @@
   // Left column: the server's components (with software version and fault
   // count), apps and areas. A click selects the entity for the detail view.
   import type { EntityKind } from "../lib/flash";
-  import { loadComponents, select, vehicle, type ComponentSummary } from "../lib/connection.svelte";
+  import { entitiesOf, loadComponents, select, vehicle } from "../lib/connection.svelte";
 
   type Tab = "component" | "app" | "area";
   const TABS: { kind: Tab; label: string }[] = [
@@ -17,9 +17,7 @@
     if (k !== "function") tab = k;
   });
 
-  const pool = $derived<ComponentSummary[]>(
-    tab === "component" ? vehicle.components : tab === "app" ? vehicle.apps : vehicle.areas,
-  );
+  const pool = $derived(entitiesOf(tab));
   const label = $derived(TABS.find((t) => t.kind === tab)?.label.toLowerCase() ?? "entities");
 
   let filter = $state("");
@@ -43,7 +41,7 @@
       {#each TABS as t}
         <button role="tab" aria-selected={tab === t.kind} class:on={tab === t.kind} onclick={() => (tab = t.kind)}>
           {t.label}
-          <span class="count">{(t.kind === "component" ? vehicle.components : t.kind === "app" ? vehicle.apps : vehicle.areas).length}</span>
+          <span class="count">{entitiesOf(t.kind).length}</span>
         </button>
       {/each}
     </div>

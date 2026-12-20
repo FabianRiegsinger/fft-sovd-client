@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use fft_core::activity::ActivityLog;
-use fft_core::settings::Settings;
+use fft_core::settings::{Settings, SettingsError};
 use sovd_client::SovdClient;
 use tokio::sync::RwLock;
 
@@ -17,11 +17,26 @@ pub struct AppState {
 
 impl Default for AppState {
     fn default() -> Self {
-        // A broken settings file must not keep the app from starting.
-        let settings = Settings::load().unwrap_or_default();
+        // A broken settings file must not keep the app from starting. Move it
+        // aside first, so the next save does not overwrite the user's servers.
+        let mut moved = None;
+        let settings = Settings::load().unwrap_or_else(|e| {
+            if let SettingsError::Parse { path, .. } = &e {
+                let mut aside = path.clone().into_os_string();
+                aside.push(".broken");
+                if std::fs::rename(path, &aside).is_ok() {
+                    moved = Some(format!("{e}; moved it to {}", aside.to_string_lossy()));
+                }
+            }
+            Settings::default()
+        });
+        let log = open_log(&settings);
+        if let Some(m) = moved {
+            log.log("settings", &m);
+        }
         Self {
             client: RwLock::default(),
-            log: std::sync::RwLock::new(Arc::new(open_log(&settings))),
+            log: std::sync::RwLock::new(Arc::new(log)),
             settings: std::sync::RwLock::new(settings),
         }
     }
@@ -34,12 +49,8 @@ pub fn open_log(settings: &Settings) -> ActivityLog {
     if !l.enabled {
         return ActivityLog::disabled();
     }
-    let path = if l.path.trim().is_empty() {
-        fft_core::paths::default_log_file()
-    } else {
-        Some(l.path.trim().into())
-    };
-    path.and_then(|p| ActivityLog::open(p, "app").ok())
+    l.file()
+        .and_then(|p| ActivityLog::open(p, "app").ok())
         .map_or_else(ActivityLog::disabled, |log| log.with_details(l.details))
 }
 
@@ -55,10 +66,6 @@ impl AppState {
             .await
             .clone()
             .ok_or(CommandError::NotConnected)
-    }
-
-    pub async fn is_connected(&self) -> bool {
-        self.client.read().await.is_some()
     }
 
     /// The activity log (usage, flashing, profiles).

@@ -23,6 +23,17 @@ pub struct FlashState {
     pub(crate) running: Mutex<Option<CancellationToken>>,
 }
 
+impl FlashState {
+    /// Claims the one run; an error while another is going.
+    pub(crate) async fn begin(&self) -> CommandResult<CancellationToken> {
+        let mut running = self.running.lock().await;
+        if running.is_some() {
+            return Err(CommandError::Sovd("A flash is already running".into()));
+        }
+        Ok(running.insert(CancellationToken::new()).clone())
+    }
+}
+
 /// Starts flashing `plan` in the background and returns at once.
 #[tauri::command]
 pub async fn flash_start(
@@ -33,15 +44,7 @@ pub async fn flash_start(
 ) -> CommandResult<()> {
     let client = state.client().await?;
 
-    let cancel = {
-        let mut running = flash.running.lock().await;
-        if running.is_some() {
-            return Err(CommandError::Sovd("A flash is already running".into()));
-        }
-        let token = CancellationToken::new();
-        *running = Some(token.clone());
-        token
-    };
+    let cancel = flash.begin().await?;
 
     let emitter = app.clone();
     let log = state.log();

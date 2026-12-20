@@ -46,8 +46,8 @@ pub async fn save_settings(state: State<'_, AppState>, settings: Settings) -> Co
         settings.save_secure().map(|(_, w)| (settings, w))
     })
     .await
-    .map_err(|e| CommandError::Sovd(e.to_string()))?
-    .map_err(|e| CommandError::Sovd(e.to_string()))?;
+    .map_err(CommandError::other)?
+    .map_err(CommandError::other)?;
     for w in &warnings {
         state.log().log("usage", &format!("settings: {w}"));
     }

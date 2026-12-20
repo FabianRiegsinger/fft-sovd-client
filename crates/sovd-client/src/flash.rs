@@ -197,6 +197,7 @@ pub fn overall(range: (f32, f32), stage_percent: f32) -> f32 {
     range.0 + (range.1 - range.0) * p / 100.0
 }
 
+#[derive(Clone)]
 struct Reporter {
     sink: EventSink,
     update_id: Option<String>,
@@ -219,9 +220,9 @@ fn secs(d: Duration) -> String {
 }
 
 impl Reporter {
-    /// A log-only event: `text` in `detail`, progress as given.
-    fn detail(&self, stage: FlashStage, overall_percent: f32, text: impl Into<String>) {
-        (self.sink)(FlashEvent {
+    /// An event with only the stage and overall progress filled in.
+    fn event(&self, stage: FlashStage, overall_percent: f32) -> FlashEvent {
+        FlashEvent {
             stage,
             overall_percent,
             stage_percent: None,
@@ -231,7 +232,15 @@ impl Reporter {
             entities: Vec::new(),
             update_id: self.update_id.clone(),
             elapsed_ms: millis(self.started),
+            detail: None,
+        }
+    }
+
+    /// A log-only event: `text` in `detail`, progress as given.
+    fn detail(&self, stage: FlashStage, overall_percent: f32, text: impl Into<String>) {
+        (self.sink)(FlashEvent {
             detail: Some(text.into()),
+            ..self.event(stage, overall_percent)
         });
     }
 
@@ -240,19 +249,12 @@ impl Reporter {
         stage: FlashStage,
         overall_percent: f32,
         stage_percent: Option<f32>,
-        message: Option<String>,
+        message: impl Into<String>,
     ) {
         (self.sink)(FlashEvent {
-            stage,
-            overall_percent,
             stage_percent,
-            message,
-            bytes_sent: None,
-            bytes_total: None,
-            entities: Vec::new(),
-            update_id: self.update_id.clone(),
-            elapsed_ms: millis(self.started),
-            detail: None,
+            message: Some(message.into()),
+            ..self.event(stage, overall_percent)
         });
     }
 }
@@ -284,28 +286,31 @@ pub async fn run_flash(
     }
     let total = secs(rep.started.elapsed());
     match &result {
-        Ok(_) => rep.detail(
-            FlashStage::Executing,
-            100.0,
-            format!("Flow finished after {total}"),
-        ),
-        Err(e) => rep.detail(
-            FlashStage::Executing,
-            0.0,
-            format!("Flow stopped after {total}: {e}"),
-        ),
-    }
-    match &result {
-        Ok(_) => rep.emit(
-            FlashStage::Completed,
-            100.0,
-            Some(100.0),
-            Some("Update completed".into()),
-        ),
-        Err(e @ (FlashError::Cancelled | FlashError::Detached { .. })) => {
-            rep.emit(FlashStage::Cancelled, 0.0, None, Some(e.to_string()));
+        Ok(_) => {
+            rep.detail(
+                FlashStage::Executing,
+                100.0,
+                format!("Flow finished after {total}"),
+            );
+            rep.emit(
+                FlashStage::Completed,
+                100.0,
+                Some(100.0),
+                "Update completed",
+            );
         }
-        Err(e) => rep.emit(FlashStage::Failed, 0.0, None, Some(e.to_string())),
+        Err(e) => {
+            rep.detail(
+                FlashStage::Executing,
+                0.0,
+                format!("Flow stopped after {total}: {e}"),
+            );
+            let stage = match e {
+                FlashError::Cancelled | FlashError::Detached { .. } => FlashStage::Cancelled,
+                _ => FlashStage::Failed,
+            };
+            rep.emit(stage, 0.0, None, e.to_string());
+        }
     }
     result
 }
@@ -321,7 +326,6 @@ async fn run_inner(
     rep: &mut Reporter,
 ) -> Result<String, FlashError> {
     let upload_to = &plan.upload_to;
-    let mut updates_entity = plan.updates_entity.clone();
     let file_name = plan
         .package
         .file_name()
@@ -338,7 +342,7 @@ async fn run_inner(
         FlashStage::Hashing,
         0.0,
         None,
-        Some(format!("Checking {file_name}")),
+        format!("Checking {file_name}"),
     );
     rep.detail(
         FlashStage::Hashing,
@@ -347,11 +351,11 @@ async fn run_inner(
             "Plan: package {}, target {}, upload to {}/bulk-data/{}, updates on {}, mode {:?}, update id {id}",
             plan.package.display(),
             plan.target_entity,
-            upload_to.segments().join("/"),
+            upload_to,
             plan.category,
-            updates_entity
+            plan.updates_entity
                 .as_ref()
-                .map_or_else(|| "vehicle level".to_owned(), |e| e.segments().join("/")),
+                .map_or_else(|| "vehicle level".to_owned(), ToString::to_string),
             plan.mode,
         ),
     );
@@ -398,13 +402,14 @@ async fn run_inner(
     // Before uploading anything: is there an updates collection where the
     // plan says? If not, and the plan uses vehicle level, the entity that
     // receives the upload often has one (OpenSOVD gateway: apps/ota_manager).
-    updates_entity = check_updates_collection(client, upload_to, updates_entity, rep).await?;
+    let updates_entity =
+        check_updates_collection(client, upload_to, plan.updates_entity.clone(), rep).await?;
     rep.updates_entity.clone_from(&updates_entity);
+    let updates_entity = updates_entity.as_ref();
     check_cancel(cancel)?;
 
     // 2. Upload to bulk data, with byte progress.
-    let sink = Arc::clone(&rep.sink);
-    let started = rep.started;
+    let reporter = rep.clone();
     let progress: crate::updates::UploadProgress = Arc::new(move |sent, total| {
         // Precision loss is fine: this only drives a progress bar.
         #[allow(clippy::cast_precision_loss)]
@@ -413,32 +418,22 @@ async fn run_inner(
         } else {
             sent as f32 * 100.0 / total as f32
         };
-        sink(FlashEvent {
-            stage: FlashStage::Uploading,
-            overall_percent: overall(W_UPLOAD, pct),
+        (reporter.sink)(FlashEvent {
             stage_percent: Some(pct),
             message: Some("Uploading package".into()),
             bytes_sent: Some(sent),
             bytes_total: Some(total),
-            entities: Vec::new(),
-            update_id: None,
-            elapsed_ms: millis(started),
-            detail: None,
+            ..reporter.event(FlashStage::Uploading, overall(W_UPLOAD, pct))
         });
     });
-    rep.emit(
-        FlashStage::Uploading,
-        0.0,
-        Some(0.0),
-        Some("Uploading package".into()),
-    );
+    rep.emit(FlashStage::Uploading, 0.0, Some(0.0), "Uploading package");
     rep.detail(
         FlashStage::Uploading,
         0.0,
         format!(
             "POST {}{}/bulk-data/{} ({size} bytes, application/octet-stream)",
             client.base_url(),
-            upload_to.segments().join("/"),
+            upload_to,
             plan.category
         ),
     );
@@ -483,7 +478,7 @@ async fn run_inner(
         FlashStage::Registering,
         overall(W_REGISTER, 0.0),
         None,
-        Some("Registering update".into()),
+        "Registering update",
     );
     let manifest = UpdateManifest {
         id: Some(id.clone()),
@@ -510,9 +505,7 @@ async fn run_inner(
             routine_signature: None,
         }],
     };
-    let updates_path = updates_entity
-        .as_ref()
-        .map_or_else(String::new, |e| format!("{}/", e.segments().join("/")));
+    let updates_path = updates_entity.map_or_else(String::new, |e| format!("{e}/"));
     rep.detail(
         FlashStage::Registering,
         overall(W_REGISTER, 0.0),
@@ -524,7 +517,7 @@ async fn run_inner(
     );
     let t = Instant::now();
     let update_id = client
-        .register_update(updates_entity.as_ref(), &manifest)
+        .register_update(updates_entity, &manifest)
         .await
         .map_err(|source| {
             if source.status() == Some(reqwest::StatusCode::CONFLICT) {
@@ -546,127 +539,73 @@ async fn run_inner(
         FlashStage::Registering,
         overall(W_REGISTER, 100.0),
         None,
-        Some(format!("Registered as {update_id}")),
+        format!("Registered as {update_id}"),
     );
     check_cancel(cancel)?;
 
-    // 4. Prepare and execute, or one automated run.
+    // 4. Prepare and execute, or one automated run, where the server reports
+    // both phases in turn under one status resource.
     let poll = Duration::from_millis(plan.poll_interval_ms.max(100));
-    let timeout = plan.phase_timeout_secs;
-    match plan.mode {
-        FlashMode::Stepwise => {
-            rep.detail(
-                FlashStage::Preparing,
-                overall(W_PREPARE, 0.0),
-                format!(
-                    "PUT {}{updates_path}updates/{update_id}/prepare",
-                    client.base_url()
-                ),
-            );
-            let t = Instant::now();
-            client
-                .prepare_update(updates_entity.as_ref(), &update_id)
-                .await
-                .map_err(|source| FlashError::Request {
-                    stage: FlashStage::Preparing,
-                    source,
-                })?;
-            wait_for_phase(
-                client,
-                updates_entity.as_ref(),
-                &update_id,
+    let calls: &[(&str, UpdatePhase, UpdatePhase, &str)] = match plan.mode {
+        FlashMode::Stepwise => &[
+            (
+                "prepare",
                 UpdatePhase::Prepare,
-                Wait {
-                    poll,
-                    timeout_secs: timeout,
-                    lost_contact_secs: plan.lost_contact_secs,
-                },
-                cancel,
-                rep,
-            )
-            .await?;
-            rep.detail(
-                FlashStage::Preparing,
-                overall(W_PREPARE, 100.0),
-                format!("Prepare phase took {}", secs(t.elapsed())),
-            );
-            rep.detail(
-                FlashStage::Executing,
-                overall(W_EXECUTE, 0.0),
-                format!(
-                    "PUT {}{updates_path}updates/{update_id}/execute",
-                    client.base_url()
-                ),
-            );
-            check_cancel(cancel)?;
-            let t = Instant::now();
-            rep.execute_started = true;
-            client
-                .execute_update(updates_entity.as_ref(), &update_id)
-                .await
-                .map_err(|source| FlashError::Request {
-                    stage: FlashStage::Executing,
-                    source,
-                })?;
-            wait_for_phase(
-                client,
-                updates_entity.as_ref(),
-                &update_id,
+                UpdatePhase::Prepare,
+                "Prepare phase",
+            ),
+            (
+                "execute",
                 UpdatePhase::Execute,
-                Wait {
-                    poll,
-                    timeout_secs: timeout,
-                    lost_contact_secs: plan.lost_contact_secs,
-                },
-                cancel,
-                rep,
-            )
-            .await?;
-            rep.detail(
-                FlashStage::Executing,
-                100.0,
-                format!("Execute phase took {}", secs(t.elapsed())),
-            );
-        }
-        FlashMode::Automated => {
-            rep.detail(
-                FlashStage::Preparing,
-                overall(W_PREPARE, 0.0),
-                format!(
-                    "PUT {}{updates_path}updates/{update_id}/automated",
-                    client.base_url()
-                ),
-            );
-            let t = Instant::now();
-            rep.execute_started = true;
-            client
-                .automated_update(updates_entity.as_ref(), &update_id)
-                .await
-                .map_err(|source| FlashError::Request {
-                    stage: FlashStage::Preparing,
-                    source,
-                })?;
-            // The server reports prepare, then execute, under one status resource.
-            wait_for_phase(
-                client,
-                updates_entity.as_ref(),
-                &update_id,
                 UpdatePhase::Execute,
-                Wait {
-                    poll,
-                    timeout_secs: timeout,
-                    lost_contact_secs: plan.lost_contact_secs,
-                },
-                cancel,
-                rep,
-            )
-            .await?;
-            rep.detail(
-                FlashStage::Executing,
-                100.0,
-                format!("Automated update took {}", secs(t.elapsed())),
-            );
-        }
+                "Execute phase",
+            ),
+        ],
+        FlashMode::Automated => &[(
+            "automated",
+            UpdatePhase::Prepare,
+            UpdatePhase::Execute,
+            "Automated update",
+        )],
+    };
+    for &(call, first, last, label) in calls {
+        let (stage, range) = phase_range(first);
+        rep.detail(
+            stage,
+            overall(range, 0.0),
+            format!(
+                "PUT {}{updates_path}updates/{update_id}/{call}",
+                client.base_url()
+            ),
+        );
+        check_cancel(cancel)?;
+        let t = Instant::now();
+        // Set before the request: once it is sent the ECU may be writing.
+        rep.execute_started = last == UpdatePhase::Execute;
+        client
+            .start_phase(updates_entity, &update_id, call)
+            .await
+            .map_err(|source| FlashError::Request { stage, source })?;
+        wait_for_phase(
+            client,
+            updates_entity,
+            &update_id,
+            last,
+            Wait {
+                poll,
+                timeout_secs: plan.phase_timeout_secs,
+                lost_contact_secs: plan.lost_contact_secs,
+            },
+            cancel,
+            rep,
+        )
+        .await?;
+        let (stage, range) = phase_range(last);
+        rep.detail(
+            stage,
+            overall(range, 100.0),
+            format!("{label} took {}", secs(t.elapsed())),
+        );
     }
     Ok(update_id)
 }
@@ -743,17 +682,13 @@ async fn wait_for_phase(
     rep: &Reporter,
 ) -> Result<(), FlashError> {
     let started = Instant::now();
+    let (stage, _) = phase_range(until);
     let mut last_seen: Option<String> = None;
     let mut polls: u32 = 0;
     let mut missing: u32 = 0;
     // When the current run of failed requests began, and how many there were.
     let mut lost_since: Option<Instant> = None;
     let mut failures: u32 = 0;
-    let stage = if until == UpdatePhase::Prepare {
-        FlashStage::Preparing
-    } else {
-        FlashStage::Executing
-    };
     let stopped = || {
         if rep.execute_started {
             FlashError::Detached { phase: until }
@@ -779,17 +714,9 @@ async fn wait_for_phase(
                 let seen = status_line(&status);
                 if last_seen.as_deref() != Some(seen.as_str()) {
                     let (_, range) = phase_range(status.phase);
-                    let pct = status.progress.map_or(0.0, f32::from);
                     rep.detail(
                         stage,
-                        overall(
-                            range,
-                            if status.status == UpdateState::Completed {
-                                100.0
-                            } else {
-                                pct
-                            },
-                        ),
+                        overall(range, percent(&status).unwrap_or(0.0)),
                         format!(
                             "GET status (poll {polls}, {}): {seen}",
                             secs(started.elapsed())
@@ -837,20 +764,12 @@ async fn wait_for_phase(
                     });
                 }
                 pause = backoff(wait.poll, failures);
-                (rep.sink)(FlashEvent {
+                rep.emit(
                     stage,
-                    overall_percent: overall(phase_range(until).1, 0.0),
-                    stage_percent: None,
-                    message: Some(format!(
-                        "Lost contact with the server, retrying ({failures})"
-                    )),
-                    bytes_sent: None,
-                    bytes_total: None,
-                    entities: Vec::new(),
-                    update_id: rep.update_id.clone(),
-                    elapsed_ms: millis(rep.started),
-                    detail: None,
-                });
+                    overall(phase_range(until).1, 0.0),
+                    None,
+                    format!("Lost contact with the server, retrying ({failures})"),
+                );
                 rep.detail(
                     stage,
                     0.0,
@@ -956,33 +875,32 @@ fn status_line(s: &UpdateStatus) -> String {
 }
 
 /// How a unit enum is spelled on the wire, e.g. `inProgress`.
-fn wire_name(v: &impl Serialize) -> String {
+pub fn wire_name(v: &impl Serialize) -> String {
     serde_json::to_value(v)
         .ok()
         .and_then(|v| v.as_str().map(str::to_owned))
         .unwrap_or_default()
 }
 
-fn report_status(rep: &Reporter, s: &UpdateStatus) {
-    let (stage, range) = phase_range(s.phase);
-    let pct = match s.status {
+/// Progress within the phase, 0 to 100, when known.
+fn percent(s: &UpdateStatus) -> Option<f32> {
+    match s.status {
         UpdateState::Completed => Some(100.0),
         _ => s.progress.map(f32::from),
-    };
+    }
+}
+
+fn report_status(rep: &Reporter, s: &UpdateStatus) {
+    let (stage, range) = phase_range(s.phase);
+    let pct = percent(s);
     (rep.sink)(FlashEvent {
-        stage,
-        overall_percent: overall(range, pct.unwrap_or(0.0)),
         stage_percent: pct,
         message: s
             .step
             .clone()
             .or_else(|| Some(state_label(s.phase, s.status).into())),
-        bytes_sent: None,
-        bytes_total: None,
         entities: s.subprogress.clone().unwrap_or_default(),
-        update_id: rep.update_id.clone(),
-        elapsed_ms: millis(rep.started),
-        detail: None,
+        ..rep.event(stage, overall(range, pct.unwrap_or(0.0)))
     });
 }
 

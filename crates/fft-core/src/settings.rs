@@ -10,6 +10,7 @@ use std::path::PathBuf;
 use crate::secrets;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use sovd_client::flash::FlashMode;
 
 /// Environment variable that points at another settings file.
 pub const CONFIG_ENV: &str = "FFT_SOVD_CONFIG";
@@ -105,14 +106,6 @@ impl Default for ConnectionSettings {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
-pub enum FlashModeSetting {
-    #[default]
-    Stepwise,
-    Automated,
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 #[allow(clippy::struct_excessive_bools, reason = "independent switches")]
@@ -123,7 +116,7 @@ pub struct FlashSettings {
     pub category: String,
     /// Entity holding the `updates` collection, as `kind/id`; empty = vehicle level.
     pub updates_on: String,
-    pub mode: FlashModeSetting,
+    pub mode: FlashMode,
     /// Time between status polls, in milliseconds.
     pub poll_ms: u64,
     /// Give up on a phase after this many seconds; 0 = never.
@@ -162,7 +155,7 @@ impl Default for FlashSettings {
             upload_to: "apps/update-example".into(),
             category: "updates".into(),
             updates_on: String::new(),
-            mode: FlashModeSetting::Stepwise,
+            mode: FlashMode::Stepwise,
             poll_ms: 1000,
             phase_timeout_secs: 1800,
             lost_contact_secs: 120,
@@ -317,11 +310,17 @@ impl Settings {
             path: path.to_owned(),
             source,
         };
-        if let Some(dir) = path.parent() {
-            fs::create_dir_all(dir).map_err(io_err)?;
-        }
+        let dir = path
+            .parent()
+            .filter(|d| !d.as_os_str().is_empty())
+            .unwrap_or(std::path::Path::new("."));
+        fs::create_dir_all(dir).map_err(io_err)?;
         let text = serde_json::to_string_pretty(self).unwrap_or_default();
-        fs::write(path, text + "\n").map_err(io_err)
+        // Temp file + rename: a crash never leaves half a file. The temp file is 0600.
+        let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(io_err)?;
+        io::Write::write_all(&mut tmp, (text + "\n").as_bytes()).map_err(io_err)?;
+        tmp.persist(path).map_err(|e| io_err(e.error))?;
+        Ok(())
     }
 
     /// Moves plain tokens into the system keyring (when `connection.keyring`
@@ -444,9 +443,8 @@ impl Settings {
             .ok_or_else(|| SettingsError::UnknownServer(name.to_owned()))?;
         let mut s = self.clone();
         s.connection.url.clone_from(&p.url);
-        if let Some(t) = p.token.as_ref().filter(|t| !t.is_empty()) {
-            s.connection.token = Some(t.clone());
-        }
+        // Each server has its own token: never send the default one to it.
+        s.connection.token = p.token.clone().filter(|t| !t.is_empty());
         if let Some(u) = p.upload_to.as_ref().filter(|u| !u.trim().is_empty()) {
             s.flash.upload_to.clone_from(u);
         }
@@ -555,6 +553,7 @@ mod tests {
     #[test]
     fn saved_servers_override_url_token_and_flash_targets() {
         let mut s = Settings::default();
+        s.connection.token = Some("default-token".into());
         s.upsert_server(ServerProfile {
             name: "Gateway".into(),
             url: "http://10.0.0.5:7690/sovd".into(),
@@ -578,6 +577,10 @@ mod tests {
         assert_eq!(g.connection.ca_cert, "/pki/gw-ca.pem");
         let l = s.for_server("local").unwrap();
         assert_eq!(l.flash.upload_to, FlashSettings::default().upload_to);
+        assert_eq!(
+            l.connection.token, None,
+            "the default token stays with the default server"
+        );
         assert!(matches!(
             s.for_server("nope"),
             Err(SettingsError::UnknownServer(_))
@@ -599,7 +602,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("a/b/settings.json");
         let mut s = Settings::default();
-        s.flash.mode = FlashModeSetting::Automated;
+        s.flash.mode = FlashMode::Automated;
         s.save_to(&path).unwrap();
         assert_eq!(Settings::load_from(&path).unwrap(), s);
     }
@@ -615,7 +618,7 @@ mod tests {
         s.set("flash.category", "42").unwrap(); // stays a string
         assert_eq!(s.connection.timeout_secs, 12);
         assert_eq!(s.connection.url, "http://ecu:7690/sovd");
-        assert_eq!(s.flash.mode, FlashModeSetting::Automated);
+        assert_eq!(s.flash.mode, FlashMode::Automated);
         assert!(!s.flash.confirm);
         assert_eq!(s.connection.token.as_deref(), Some("abc"));
         assert_eq!(s.flash.category, "42");

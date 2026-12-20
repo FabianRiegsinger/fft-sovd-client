@@ -35,7 +35,7 @@ use std::path::{Component, Path, PathBuf};
 use regex::Regex;
 use serde::Serialize;
 
-use crate::batch::{BatchPlan, BatchStep, StepOptions};
+use crate::batch::{file_name, BatchPlan, BatchStep, StepOptions};
 use crate::settings::FlashSettings;
 
 /// Unpacked archives may not exceed this many bytes in total.
@@ -340,21 +340,22 @@ impl BlockSet {
     /// pattern. Mapping problems are not errors: they are in `problems`.
     pub fn open(path: &Path, rules: &BlockRules) -> Result<Self, BlockSetError> {
         let meta = fs::metadata(path).map_err(io_err(path))?;
-        let (root, unpacked) = if meta.is_dir() {
-            (path.to_owned(), None)
+        let (root, unpacked, skipped) = if meta.is_dir() {
+            (path.to_owned(), None, Vec::new())
         } else if is_archive(path) {
             let dir = tempfile::Builder::new()
                 .prefix("fft-blocks-")
                 .tempdir()
                 .map_err(io_err(path))?;
-            unpack(path, dir.path())?;
-            (dir.path().to_owned(), Some(dir))
+            let skipped = unpack(path, dir.path())?;
+            (dir.path().to_owned(), Some(dir), skipped)
         } else {
             return Err(BlockSetError::NotASet(path.to_owned()));
         };
         let mut found = Vec::new();
         let mut ignored = Vec::new();
         scan(&root, &root, 0, rules, &mut found, &mut ignored)?;
+        ignored.extend(skipped);
         let mut set = Self {
             source: path.to_owned(),
             archive: unpacked.is_some(),
@@ -364,12 +365,6 @@ impl BlockSet {
             problems: Vec::new(),
             unpacked,
         };
-        if let Some(extra) = set.unpacked.as_ref().map(|d| d.path().join(LINKS_NOTE)) {
-            if let Ok(text) = fs::read_to_string(&extra) {
-                set.ignored.extend(text.lines().map(str::to_owned));
-                let _ = fs::remove_file(extra);
-            }
-        }
         set.map(found, rules)?;
         Ok(set)
     }
@@ -379,13 +374,7 @@ impl BlockSet {
         found: Vec<(PathBuf, String, u64)>,
         rules: &BlockRules,
     ) -> Result<(), BlockSetError> {
-        let names: Vec<String> = found
-            .iter()
-            .map(|(p, _, _)| {
-                p.file_name()
-                    .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
-            })
-            .collect();
+        let names: Vec<String> = found.iter().map(|(p, _, _)| file_name(p)).collect();
         let detected = match &rules.pattern {
             Some(p) => {
                 let re = Regex::new(p).map_err(|e| BlockSetError::Pattern(e.to_string()))?;
@@ -529,18 +518,21 @@ impl BlockSet {
         }
     }
 
+    /// `0x01=a.hex, 0x02=b.hex, ?=readme.hex`, for the activity log.
+    #[must_use]
+    pub fn mapping(&self) -> String {
+        self.files
+            .iter()
+            .map(|f| format!("{}={}", f.block.as_deref().unwrap_or("?"), f.name))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
     /// Where an archive was unpacked; `None` for folders.
     #[must_use]
     pub fn unpacked_dir(&self) -> Option<&Path> {
         self.unpacked.as_ref().map(tempfile::TempDir::path)
     }
-}
-
-fn file_name(p: &Path) -> String {
-    p.file_name().map_or_else(
-        || p.display().to_string(),
-        |n| n.to_string_lossy().into_owned(),
-    )
 }
 
 /// `.tar.gz`, `.tgz` or `.tar` by name.
@@ -595,10 +587,6 @@ fn scan(
     Ok(())
 }
 
-/// Links and special entries skipped while unpacking, one per line; read back
-/// into `ignored` by [`BlockSet::open`].
-const LINKS_NOTE: &str = ".fft-skipped";
-
 /// A relative path with only normal parts, or `None`.
 fn safe_path(p: &Path) -> Option<PathBuf> {
     let mut out = PathBuf::new();
@@ -613,11 +601,11 @@ fn safe_path(p: &Path) -> Option<PathBuf> {
 }
 
 /// Unpacks a (gzipped) tar into `dest`, refusing anything that could land
-/// outside it.
+/// outside it. Returns the links and special entries it skipped.
 ///
 /// # Errors
 /// Unreadable archive, an absolute or `..` path, too many entries or bytes.
-pub fn unpack(archive: &Path, dest: &Path) -> Result<(), BlockSetError> {
+pub fn unpack(archive: &Path, dest: &Path) -> Result<Vec<String>, BlockSetError> {
     let mut file = fs::File::open(archive).map_err(io_err(archive))?;
     let mut magic = [0u8; 2];
     let gz = file.read_exact(&mut magic).is_ok() && magic == [0x1f, 0x8b];
@@ -689,11 +677,7 @@ pub fn unpack(archive: &Path, dest: &Path) -> Result<(), BlockSetError> {
         let mut w = fs::File::create(&out).map_err(io_err(&out))?;
         io::copy(&mut (&mut entry).take(size), &mut w).map_err(io_err(&out))?;
     }
-    if !skipped_links.is_empty() {
-        let note = dest.join(LINKS_NOTE);
-        fs::write(&note, skipped_links.join("\n")).map_err(io_err(&note))?;
-    }
-    Ok(())
+    Ok(skipped_links)
 }
 
 #[cfg(test)]
@@ -838,6 +822,10 @@ mod tests {
         let blocks: Vec<_> = set.files.iter().map(|f| f.block.clone().unwrap()).collect();
         assert_eq!(blocks, ["0x01", "0x02", "0x03"]);
         assert_eq!(set.ignored, ["notes.txt"]);
+        assert_eq!(
+            set.mapping(),
+            "0x01=ECU_0x01.hex, 0x02=ECU_0x02.HEX, 0x03=ECU_0x03.hex"
+        );
         set.assign("bcm", "{target}");
         let plan = set.plan("bcm");
         assert_eq!(plan.steps.len(), 3);

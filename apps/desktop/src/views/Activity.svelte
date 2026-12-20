@@ -2,7 +2,7 @@
   // The activity log as a drawer along the bottom of the window
   // (`fft-sovd log show --follow`): every connection, command, flash step
   // and per-stage profile the app and the CLI wrote, refreshed while open.
-  import { api, errorText, type ActivityEntry } from "../lib/api";
+  import { api, errorText, fileName, type ActivityEntry } from "../lib/api";
   import { onDestroy } from "svelte";
 
   let { onclose }: { onclose: () => void } = $props();
@@ -92,7 +92,7 @@
     <input class="search" bind:value={search} placeholder="Filter text" spellcheck="false" aria-label="Filter text" />
     <span class="spacer"></span>
     {#if path}
-      <span class="file muted" title={path}>{enabled ? "" : "Logging off · "}<span class="mono">{path.split(/[\\/]/).pop()}</span></span>
+      <span class="file muted" title={path}>{enabled ? "" : "Logging off · "}<span class="mono">{fileName(path)}</span></span>
       <button class="mini" onclick={() => api.revealLogFile()}>Show in folder</button>
     {/if}
     <button class="mini" onclick={() => (paused = !paused)} title="Stop refreshing every 2 s">{paused ? "Resume" : "Pause"}</button>
@@ -126,7 +126,7 @@
     border-radius: 20px; padding: 10px 14px 12px; gap: 8px;
   }
   header { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-  h2 { margin: 0; white-space: nowrap; }
+  h2 { white-space: nowrap; }
   .chips { display: flex; gap: 4px; }
   .chip {
     height: 24px; padding: 0 10px; font-size: 11.5px; border-radius: 999px;

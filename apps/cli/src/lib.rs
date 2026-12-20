@@ -5,15 +5,13 @@
 //! default and JSON with `--json`, for scripts and CI.
 
 use std::io::Write;
-use std::path::PathBuf;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use fft_core::activity::ActivityLog;
 use fft_core::settings::Settings;
-use std::time::Duration;
-
 use serde::Serialize;
 use sovd_client::{EntityRef, SovdClient};
+use tokio_util::sync::CancellationToken;
 
 mod args;
 mod batch;
@@ -37,6 +35,29 @@ use table::Table;
 pub use args::*;
 pub use error::{exit, CliError};
 use query::{run_data, run_faults, run_snapshot, write_capabilities, write_entities};
+
+/// The `tool` field of snapshots this CLI takes.
+const TOOL: &str = concat!("fft-sovd ", env!("CARGO_PKG_VERSION"));
+
+/// The entity in the setting `flash.{key}`.
+fn setting_entity(text: &str, key: &str) -> Result<EntityRef, CliError> {
+    text.trim()
+        .parse()
+        .map_err(|e| CliError::Usage(format!("setting flash.{key}: {e}")))
+}
+
+/// A token that Ctrl-C cancels, and the task waiting for it (abort it when
+/// the run ends).
+fn cancel_on_ctrl_c() -> (CancellationToken, tokio::task::JoinHandle<()>) {
+    let cancel = CancellationToken::new();
+    let on_ctrl_c = cancel.clone();
+    let task = tokio::spawn(async move {
+        if tokio::signal::ctrl_c().await.is_ok() {
+            on_ctrl_c.cancel();
+        }
+    });
+    (cancel, task)
+}
 
 /// Builds the client: discovers the SOVD version unless `--no-discover`.
 ///
@@ -154,13 +175,9 @@ impl Cli {
         let logging = &settings.logging;
         let path = match &self.log_file {
             Some(p) if !p.as_os_str().is_empty() => Some(p.clone()),
-            Some(_) => None,
-            None if logging.cli => None,
-            None => return ActivityLog::disabled(),
+            None if !logging.cli => return ActivityLog::disabled(),
+            _ => logging.file(),
         };
-        let path = path
-            .or_else(|| (!logging.path.is_empty()).then(|| PathBuf::from(&logging.path)))
-            .or_else(fft_core::paths::default_log_file);
         let Some(path) = path else {
             return ActivityLog::disabled();
         };
@@ -178,7 +195,7 @@ impl Command {
     /// Command name and its main argument, for the log.
     #[must_use]
     pub fn describe(&self) -> (&'static str, String) {
-        let path = |e: &EntityRef| e.segments().join("/");
+        let path = EntityRef::to_string;
         match self {
             Self::Info => ("info", String::new()),
             Self::Overview => ("overview", String::new()),
@@ -342,7 +359,7 @@ async fn run_command(
             if json {
                 return emit_json(
                     out,
-                    &serde_json::json!({ "entity": entity.0.segments().join("/"), "swVersion": v }),
+                    &serde_json::json!({ "entity": entity.0.to_string(), "swVersion": v }),
                 );
             }
             writeln!(out, "{}", v.as_deref().unwrap_or("unknown"))?;
@@ -358,11 +375,11 @@ async fn run_command(
         Command::FlashBlocks(args) => {
             blocks::run(&client, args, settings, json, cli.verbose, log, out).await?;
         }
-        Command::Config(cmd) => config::run(cmd, json, out)?,
-        Command::Servers(cmd) => config::servers(cmd, json, out)?,
-        Command::Log(cmd) => log::run(cli, cmd, out).await?,
-        Command::Completions { shell } => docs::completions(*shell, out)?,
-        Command::Man { dir } => docs::man(dir.as_deref(), out)?,
+        Command::Config(_)
+        | Command::Servers(_)
+        | Command::Log(_)
+        | Command::Completions { .. }
+        | Command::Man { .. } => unreachable!("`run` handles these without a server"),
         Command::Diff(args) => diff::run(Some(&client), args, json, out).await?,
         Command::Snapshot { entity, output } => {
             run_snapshot(&client, &entity.0, output.as_deref(), json, out).await?;
@@ -376,6 +393,13 @@ async fn run_command(
 
 pub(crate) fn emit_json(out: &mut impl Write, value: &impl Serialize) -> Result<(), CliError> {
     serde_json::to_writer_pretty(&mut *out, value)?;
+    writeln!(out)?;
+    Ok(())
+}
+
+/// One compact line, for streams of events or rounds.
+fn emit_json_line(out: &mut impl Write, value: &impl Serialize) -> Result<(), CliError> {
+    serde_json::to_writer(&mut *out, value)?;
     writeln!(out)?;
     Ok(())
 }
@@ -443,7 +467,7 @@ mod tests {
         let mut settings = Settings::default();
         settings.connection.url = "http://saved:7690/sovd".into();
         settings.connection.timeout_secs = 7;
-        settings.flash.mode = fft_core::settings::FlashModeSetting::Automated;
+        settings.flash.mode = sovd_client::flash::FlashMode::Automated;
         settings.flash.upload_to = "apps/ota".into();
 
         let cli = Cli::try_parse_from(["fft-sovd", "flash", "fw.bin", "-t", "bcm"]).unwrap();

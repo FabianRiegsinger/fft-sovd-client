@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use sovd_client::flash::{FlashEvent, FlashStage};
+use sovd_client::flash::{wire_name, FlashEvent, FlashStage};
 
 /// Past this size the log is moved to `<name>.1` (one old copy is kept).
 pub const ROTATE_BYTES: u64 = 5 * 1024 * 1024;
@@ -189,7 +189,7 @@ impl FlashProfile {
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let decile = (e.overall_percent.clamp(0.0, 100.0) / 10.0).floor() as u8;
         if self.message != e.message || self.decile != Some(decile) || is_final(e.stage) {
-            let mut line = format!("{at} {:>3.0}% {}", e.overall_percent, wire_name(e.stage));
+            let mut line = format!("{at} {:>3.0}% {}", e.overall_percent, wire_name(&e.stage));
             if let (Some(sent), Some(total)) = (e.bytes_sent, e.bytes_total) {
                 let _ = write!(line, " {sent}/{total} bytes");
             }
@@ -230,7 +230,7 @@ impl FlashProfile {
             .iter()
             .filter(|(s, _)| !is_final(*s))
             .map(|(s, ms)| {
-                let mut p = format!("{} {}", wire_name(*s), human_ms(*ms));
+                let mut p = format!("{} {}", wire_name(s), human_ms(*ms));
                 if *s == FlashStage::Uploading {
                     if let Some(total) = self.bytes_total {
                         #[allow(clippy::cast_precision_loss)]
@@ -243,7 +243,7 @@ impl FlashProfile {
             .collect();
         format!(
             "{id} {} after {:.3} s: {}",
-            wire_name(e.stage),
+            wire_name(&e.stage),
             ms_to_secs(e.elapsed_ms),
             parts.join(", ")
         )
@@ -268,13 +268,6 @@ fn human_ms(ms: u64) -> String {
     } else {
         format!("{:.3} s", ms_to_secs(ms))
     }
-}
-
-fn wire_name(s: FlashStage) -> String {
-    serde_json::to_value(s)
-        .ok()
-        .and_then(|v| v.as_str().map(str::to_owned))
-        .unwrap_or_default()
 }
 
 /// `2026-12-19T00:12:03.123Z` (UTC).

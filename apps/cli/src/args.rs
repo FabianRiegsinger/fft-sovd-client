@@ -5,7 +5,7 @@ use std::str::FromStr;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use fft_core::settings::Settings;
-use sovd_client::{EntityKind, EntityRef};
+use sovd_client::EntityRef;
 
 /// Default server root, where the OpenSOVD gateway listens out of the box.
 pub const DEFAULT_URL: &str = "http://localhost:7690/sovd";
@@ -940,22 +940,7 @@ impl FromStr for EntityArg {
     type Err = String;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let mut parts = s.split('/').filter(|p| !p.is_empty());
-        let (Some(kind), Some(id)) = (parts.next(), parts.next()) else {
-            return Err(format!("expected kind/id, e.g. components/hpc, got {s:?}"));
-        };
-        let kind = match kind.to_ascii_lowercase().as_str() {
-            "component" | "components" | "c" => EntityKind::Component,
-            "app" | "apps" | "a" => EntityKind::App,
-            "area" | "areas" => EntityKind::Area,
-            "function" | "functions" | "f" => EntityKind::Function,
-            other => {
-                return Err(format!(
-                    "unknown entity kind {other:?} (use components, apps, areas or functions)"
-                ))
-            }
-        };
-        Ok(Self(parts.fold(EntityRef::new(kind, id), EntityRef::child)))
+        s.parse().map(Self)
     }
 }
 
@@ -969,7 +954,7 @@ impl FromStr for ComponentArg {
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         if s.contains('/') {
-            s.parse::<EntityArg>().map(|e| Self(e.0))
+            s.parse().map(Self)
         } else if s.is_empty() {
             Err("expected a component id, e.g. bcm".into())
         } else {

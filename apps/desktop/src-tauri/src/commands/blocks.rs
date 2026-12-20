@@ -52,8 +52,8 @@ pub async fn blocks_open(
         Ok::<_, fft_core::blockset::BlockSetError>((set, plan))
     })
     .await
-    .map_err(|e| CommandError::Sovd(e.to_string()))?
-    .map_err(|e| CommandError::Sovd(e.to_string()))?;
+    .map_err(CommandError::other)?
+    .map_err(CommandError::other)?;
     let (set, plan) = opened;
     let log = state.log();
     log.log(
@@ -65,22 +65,12 @@ pub async fn blocks_open(
             set.problems.len()
         ),
     );
-    log.log(
-        "flash",
-        &format!(
-            "block mapping: {}",
-            set.files
-                .iter()
-                .map(|f| format!("{}={}", f.block.as_deref().unwrap_or("?"), f.name))
-                .collect::<Vec<_>>()
-                .join(", ")
-        ),
-    );
+    log.log("flash", &format!("block mapping: {}", set.mapping()));
     let view = serde_json::to_value(OpenedBlocks {
         set: &set,
         plan: &plan,
     })
-    .map_err(|e| CommandError::Sovd(e.to_string()))?;
+    .map_err(CommandError::other)?;
     // Keep the set (and its unpacked files) for the run; the old one goes.
     if let Ok(mut open) = blocks.0.lock() {
         *open = Some(set);

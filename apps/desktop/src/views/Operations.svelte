@@ -151,7 +151,7 @@
           </div>
           {#if r}
             <div class="result">
-              <span class="pill {r.status}">{r.status === "error" ? "error" : r.status}</span>
+              <span class="pill {r.status}">{r.status}</span>
               {#if r.status === "running"}
                 <span class="muted">running{r.execution ? ` (${r.execution})` : ""}…</span>
               {:else}
@@ -172,7 +172,6 @@
 
 <style>
   .card { padding: 14px 16px; }
-  .card h2 { font-size: 15px; }
   .section-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }
   .small { font-size: 12.5px; margin: 0; }
   ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
@@ -193,7 +192,6 @@
   .pill.completed { background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok); }
   .pill.failed, .pill.error { background: color-mix(in srgb, var(--danger) 16%, transparent); color: var(--danger); }
   .pill.running { color: var(--accent); }
-  .error { color: var(--danger); }
   pre {
     margin: 6px 0 2px; padding: 8px 10px; overflow: auto; font-size: 11.5px; max-height: 180px;
     background: var(--glass-strong); border: 1px solid var(--glass-border); border-radius: var(--radius-sm);

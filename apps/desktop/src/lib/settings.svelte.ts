@@ -1,7 +1,7 @@
 // App settings (Cmd+, / Ctrl+,). Stored by the Rust side in settings.json,
 // the same file `fft-sovd config` reads and writes.
 import { invoke } from "@tauri-apps/api/core";
-import type { EntityKind, EntityRef } from "./flash";
+import type { EntityKind, EntityRef, FlashMode } from "./flash";
 
 export type Theme = "system" | "light" | "dark";
 
@@ -24,7 +24,7 @@ export interface Settings {
     uploadTo: string;
     category: string;
     updatesOn: string;
-    mode: "stepwise" | "automated";
+    mode: FlashMode;
     pollMs: number;
     phaseTimeoutSecs: number;
     lostContactSecs: number;
@@ -60,6 +60,13 @@ export interface ServerProfile {
   clientKey?: string | null;
 }
 
+/** What people call the system's secret store here. */
+export const storeName = navigator.platform.startsWith("Mac")
+  ? "macOS Keychain"
+  : navigator.platform.startsWith("Win")
+    ? "Windows Credential Manager"
+    : "system keyring";
+
 /** The saved server the app is connected through, if any. */
 export const active = $state<{ server: ServerProfile | null }>({ server: null });
 
@@ -88,7 +95,6 @@ export const prefs = $state<{
 
 export async function loadSettings(): Promise<Settings> {
   const info = await invoke<SettingsInfo>("get_settings");
-  info.settings.servers ??= [];
   prefs.value = info.settings;
   prefs.path = info.path;
   prefs.defaultLogFile = info.defaultLogFile;
@@ -99,7 +105,6 @@ export async function loadSettings(): Promise<Settings> {
 /** Saves; returns warnings for tokens that stayed in plain text. */
 export async function saveSettings(s: Settings): Promise<string[]> {
   const saved = await invoke<{ settings: Settings; warnings: string[] }>("save_settings", { settings: s });
-  saved.settings.servers ??= [];
   prefs.value = saved.settings;
   applyTheme(saved.settings.appearance.theme);
   return saved.warnings;
@@ -119,7 +124,7 @@ export function applyTheme(theme: Theme) {
 
 /** `apps/update-example` -> { kind: "app", id: "update-example" }; null if it does not parse. */
 export function parseEntity(text: string): EntityRef | null {
-  const [kind, id, ...rest] = text.split("/").filter(Boolean);
+  const [kind, id, ...rest] = text.split("/").filter((p) => p && p !== "subcomponents" && p !== "subareas");
   const kinds: Record<string, EntityKind> = {
     components: "component", component: "component", c: "component",
     apps: "app", app: "app", a: "app",

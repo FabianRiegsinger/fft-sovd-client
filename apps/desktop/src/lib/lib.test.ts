@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { errorText, formatSize, parseParameters, refFromHref, valueText } from "./api";
-import { emptyPlan, fileName, hexSpan, isArchive } from "./batch";
-import { formatBytes, isFinal, versionProblem } from "./flash";
+import { errorText, fileName, formatSize, parseParameters, refFromHref, valueText } from "./api";
+import { emptyPlan, hexSpan, isArchive } from "./batch";
+import { isFinal, versionProblem } from "./flash";
 
 describe("versionProblem", () => {
   it("accepts a changed version", () => {
@@ -42,9 +42,9 @@ describe("flash helpers", () => {
     expect(isFinal("executing")).toBe(false);
   });
   it("formats sizes", () => {
-    expect(formatBytes(512)).toBe("512 B");
-    expect(formatBytes(1536)).toBe("1.5 KB");
-    expect(formatBytes(50 * 1024 * 1024)).toBe("50 MB");
+    expect(formatSize(512)).toBe("512 B");
+    expect(formatSize(1536)).toBe("2 KB");
+    expect(formatSize(50 * 1024 * 1024)).toBe("50.0 MB");
     expect(formatSize(300000)).toBe("293 KB");
   });
 });

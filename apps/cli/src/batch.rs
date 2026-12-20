@@ -9,11 +9,10 @@ use fft_core::batch::{run_batch, BatchEvent, BatchPlan, StepStatus};
 use fft_core::settings::Settings;
 use sovd_client::SovdClient;
 use tokio::sync::mpsc;
-use tokio_util::sync::CancellationToken;
 
 use crate::flash::Printer;
 use crate::table::Table;
-use crate::{emit_json, BatchArgs, CliError};
+use crate::{cancel_on_ctrl_c, emit_json, emit_json_line, BatchArgs, CliError};
 
 fn secs(ms: u64) -> String {
     #[allow(clippy::cast_precision_loss)]
@@ -62,10 +61,10 @@ pub fn dry_run(
             i.saturating_add(1).to_string(),
             p.target_entity.clone(),
             p.package.display().to_string(),
-            p.upload_to.segments().join("/"),
+            p.upload_to.to_string(),
             p.updates_entity
                 .as_ref()
-                .map_or_else(|| "vehicle".into(), |e| e.segments().join("/")),
+                .map_or_else(|| "vehicle".into(), ToString::to_string),
             format!("{:?}", p.mode).to_lowercase(),
             s.expect_version.clone().unwrap_or_default(),
         ]);
@@ -125,19 +124,7 @@ pub async fn run_plans(
     log: &fft_core::activity::ActivityLog,
     out: &mut impl Write,
 ) -> Result<(), CliError> {
-    let expect: Vec<Option<String>> = plan
-        .steps
-        .iter()
-        .map(|s| s.expect_version.clone())
-        .collect();
-
-    let cancel = CancellationToken::new();
-    let on_ctrl_c = cancel.clone();
-    let ctrl_c = tokio::spawn(async move {
-        if tokio::signal::ctrl_c().await.is_ok() {
-            on_ctrl_c.cancel();
-        }
-    });
+    let (cancel, ctrl_c) = cancel_on_ctrl_c();
     let (tx, mut rx) = mpsc::unbounded_channel::<BatchEvent>();
     let sink = Arc::new(move |e: BatchEvent| {
         let _ = tx.send(e);
@@ -145,7 +132,7 @@ pub async fn run_plans(
     let flow = run_batch(
         client,
         plans,
-        &expect,
+        &plan.steps,
         options.continue_on_error,
         options.versions,
         cancel,
@@ -197,8 +184,7 @@ struct BatchPrinter<'a> {
 impl BatchPrinter<'_> {
     fn handle(&mut self, out: &mut impl Write, event: &BatchEvent) -> Result<(), CliError> {
         if self.json {
-            serde_json::to_writer(&mut *out, event)?;
-            writeln!(out)?;
+            emit_json_line(out, event)?;
             out.flush()?;
         }
         let line = match event {

@@ -5,7 +5,7 @@
 //!
 //! | Call                         | Request                                        | Answer                    |
 //! |------------------------------|------------------------------------------------|---------------------------|
-//! | [`SovdClient::upload_bulk_data`] | `POST {entity}/bulk-data/{category}` (octet-stream) | `201 {"id"}`      |
+//! | [`SovdClient::upload_bulk_data_file`] | `POST {entity}/bulk-data/{category}` (octet-stream) | `201 {"id"}`      |
 //! | [`SovdClient::register_update`]  | `POST [entity/]updates` (JSON manifest)    | `201 {"id"}` + Location   |
 //! | [`SovdClient::list_updates`]     | `GET [entity/]updates`                     | `{"items": [id, ...]}`    |
 //! | [`SovdClient::get_update`]       | `GET [entity/]updates/{id}`                | update details            |
@@ -21,7 +21,6 @@
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-
 use std::time::Duration;
 
 use futures_util::StreamExt;
@@ -30,6 +29,8 @@ use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use url::Url;
 
+use crate::client::with;
+use crate::models::Collection;
 use crate::{EntityRef, Error, Result, SovdClient};
 
 /// The manifest that registers an update package (`POST /updates`).
@@ -69,7 +70,6 @@ pub struct UpdateTarget {
     pub routine_signature: Option<String>,
 }
 
-/// Details of a registered update package (`GET /updates/{id}`).
 /// One registered update, as [`SovdClient::update_summaries`] returns it.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct UpdateSummary {
@@ -83,12 +83,13 @@ impl UpdateSummary {
     #[must_use]
     pub fn is_finished(&self) -> bool {
         self.status.as_ref().is_some_and(|s| {
-            matches!(s.status, UpdateState::Completed | UpdateState::Failed)
-                && (s.phase == UpdatePhase::Execute || s.status == UpdateState::Failed)
+            s.status == UpdateState::Failed
+                || (s.status == UpdateState::Completed && s.phase == UpdatePhase::Execute)
         })
     }
 }
 
+/// Details of a registered update package (`GET /updates/{id}`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct UpdateDetail {
     #[serde(default)]
@@ -139,13 +140,6 @@ pub enum UpdateState {
     /// A value this client does not know yet; treated as still running.
     #[serde(other)]
     Unknown,
-}
-
-impl UpdateState {
-    #[must_use]
-    pub fn is_terminal(self) -> bool {
-        matches!(self, UpdateState::Failed | UpdateState::Completed)
-    }
 }
 
 /// Progress of one entity within an update (`subprogress`).
@@ -209,11 +203,6 @@ struct IdResponse {
     id: String,
 }
 
-#[derive(Deserialize)]
-struct ItemsResponse {
-    items: Vec<String>,
-}
-
 /// Reports bytes sent so far and the total, while an upload runs.
 pub type UploadProgress = Arc<dyn Fn(u64, u64) + Send + Sync>;
 
@@ -234,8 +223,8 @@ impl SovdClient {
     /// Request, status or decode errors.
     pub async fn list_updates(&self, entity: Option<&EntityRef>) -> Result<Vec<String>> {
         let url = self.updates_url(entity, &[])?;
-        let items: ItemsResponse = self.send_json(self.request(Method::GET, url)).await?;
-        Ok(items.items)
+        let ids: Collection<String> = self.send_json(self.request(Method::GET, url)).await?;
+        Ok(ids.items)
     }
 
     /// Reads the details of one update package.
@@ -296,7 +285,13 @@ impl SovdClient {
         self.start_phase(entity, id, "automated").await
     }
 
-    async fn start_phase(&self, entity: Option<&EntityRef>, id: &str, phase: &str) -> Result<()> {
+    /// `PUT .../{phase}`: `prepare`, `execute` or `automated`.
+    pub(crate) async fn start_phase(
+        &self,
+        entity: Option<&EntityRef>,
+        id: &str,
+        phase: &str,
+    ) -> Result<()> {
         let url = self.updates_url(entity, &[id, phase])?;
         self.send_empty(self.request(Method::PUT, url)).await
     }
@@ -334,23 +329,6 @@ impl SovdClient {
             }
         });
         Ok(futures_util::future::join_all(reads).await)
-    }
-
-    /// Uploads bytes to `{entity}/bulk-data/{category}` under `filename`.
-    ///
-    /// # Errors
-    /// Request, status or decode errors.
-    pub async fn upload_bulk_data(
-        &self,
-        entity: &EntityRef,
-        category: &str,
-        filename: &str,
-        data: impl Into<bytes::Bytes>,
-    ) -> Result<BulkDataRef> {
-        let data: bytes::Bytes = data.into();
-        let len = data.len() as u64;
-        self.upload_body(entity, category, filename, len, reqwest::Body::from(data))
-            .await
     }
 
     /// Streams a file to `{entity}/bulk-data/{category}`, reporting progress.
@@ -415,46 +393,27 @@ impl SovdClient {
                 }
                 chunk
             });
-        let r = self
-            .upload_body(
-                entity,
-                category,
-                &name,
-                total,
-                reqwest::Body::wrap_stream(stream),
-            )
-            .await?;
-        let digest = match hasher.lock() {
-            Ok(h) => hex_lower(&h.clone().finalize()),
-            Err(_) => String::new(),
-        };
-        Ok((r, digest))
-    }
-
-    async fn upload_body(
-        &self,
-        entity: &EntityRef,
-        category: &str,
-        filename: &str,
-        len: u64,
-        body: reqwest::Body,
-    ) -> Result<BulkDataRef> {
-        let mut segs = entity.segments();
-        segs.extend_from_slice(&["bulk-data", category]);
-        let url = self.url(&segs)?;
-        let disposition = format!("attachment; filename=\"{}\"", filename.replace('"', "_"));
+        let url = self.url(&with(entity, &["bulk-data", category]))?;
+        let disposition = format!("attachment; filename=\"{}\"", name.replace('"', "_"));
         let req = self
             .request(Method::POST, url)
             .timeout(UPLOAD_TIMEOUT)
             .header(CONTENT_TYPE, "application/octet-stream")
             .header(CONTENT_DISPOSITION, disposition)
-            .header(CONTENT_LENGTH, len)
-            .body(body);
+            .header(CONTENT_LENGTH, total)
+            .body(reqwest::Body::wrap_stream(stream));
         let id: IdResponse = self.send_json(req).await?;
-        Ok(BulkDataRef {
-            category: category.to_owned(),
-            id: id.id,
-        })
+        let digest = match hasher.lock() {
+            Ok(h) => hex_lower(&h.clone().finalize()),
+            Err(_) => String::new(),
+        };
+        Ok((
+            BulkDataRef {
+                category: category.to_owned(),
+                id: id.id,
+            },
+            digest,
+        ))
     }
 }
 
@@ -492,15 +451,13 @@ mod tests {
         assert_eq!(s.phase, UpdatePhase::Execute);
         assert_eq!(s.status, UpdateState::InProgress);
         assert_eq!(s.progress, Some(42));
-        assert!(!s.status.is_terminal());
     }
 
     #[test]
-    fn unknown_state_is_not_terminal() {
+    fn unknown_state_still_parses() {
         let s: UpdateStatus =
             serde_json::from_str(r#"{"phase":"prepare","status":"paused"}"#).unwrap();
         assert_eq!(s.status, UpdateState::Unknown);
-        assert!(!s.status.is_terminal());
     }
 
     #[test]

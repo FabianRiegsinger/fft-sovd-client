@@ -11,6 +11,14 @@ pub enum CommandError {
     Sovd(String),
 }
 
+impl CommandError {
+    /// Any other error, by its message.
+    #[allow(clippy::needless_pass_by_value)] // used as map_err(CommandError::other)
+    pub fn other(e: impl std::fmt::Display) -> Self {
+        Self::Sovd(e.to_string())
+    }
+}
+
 impl From<sovd_client::Error> for CommandError {
     fn from(e: sovd_client::Error) -> Self {
         Self::Sovd(e.to_string())

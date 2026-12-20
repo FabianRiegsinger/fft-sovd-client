@@ -2,9 +2,7 @@
 
 use std::io::Write;
 
-use fft_core::settings::{settings_file, Settings, SettingsError};
-
-use fft_core::settings::ServerProfile;
+use fft_core::settings::{settings_file, ServerProfile, Settings, SettingsError};
 
 use crate::table::Table;
 use crate::{emit_json, CliError, ConfigCmd, ServersCmd};
@@ -118,7 +116,7 @@ pub fn servers(cmd: &ServersCmd, json: bool, out: &mut impl Write) -> Result<(),
                 name: name.trim().to_owned(),
                 url: url.trim().to_owned(),
                 token: token.clone().filter(|t| !t.is_empty()),
-                upload_to: upload_to.as_ref().map(|e| e.0.segments().join("/")),
+                upload_to: upload_to.as_ref().map(|e| e.0.to_string()),
                 updates_on: updates_on.clone(),
                 ca_cert: ca_cert.clone(),
                 client_cert: client_cert.clone(),

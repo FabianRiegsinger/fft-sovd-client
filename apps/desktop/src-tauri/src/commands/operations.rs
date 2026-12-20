@@ -10,10 +10,6 @@ use tauri::State;
 use crate::error::CommandResult;
 use crate::state::AppState;
 
-fn path(e: &EntityRef) -> String {
-    e.segments().join("/")
-}
-
 /// `fft-sovd operations list ENTITY`
 #[tauri::command]
 pub async fn list_operations(
@@ -21,7 +17,7 @@ pub async fn list_operations(
     entity: EntityRef,
 ) -> CommandResult<Vec<OperationSummary>> {
     state
-        .track("operations list", &path(&entity), async {
+        .track("operations list", &entity.to_string(), async {
             Ok(state.client().await?.list_operations(&entity).await?)
         })
         .await
@@ -36,8 +32,8 @@ pub async fn start_operation(
     parameters: Option<Value>,
 ) -> CommandResult<Started> {
     let target = match &parameters {
-        Some(p) => format!("{} {id} {p}", path(&entity)),
-        None => format!("{} {id}", path(&entity)),
+        Some(p) => format!("{entity} {id} {p}"),
+        None => format!("{entity} {id}"),
     };
     state
         .track("operations run", &target, async {
@@ -69,8 +65,7 @@ pub async fn operation_status(
         state.log().log(
             "operation",
             &format!(
-                "{} {id} {execution} {}{}",
-                path(&entity),
+                "{entity} {id} {execution} {}{}",
                 st.status,
                 error.map_or_else(String::new, |e| format!(": {e}"))
             ),
@@ -90,7 +85,7 @@ pub async fn stop_operation(
     state
         .track(
             "operations stop",
-            &format!("{} {id} {execution}", path(&entity)),
+            &format!("{entity} {id} {execution}"),
             async {
                 Ok(state
                     .client()

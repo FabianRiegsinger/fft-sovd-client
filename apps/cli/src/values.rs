@@ -9,7 +9,7 @@ use fft_core::snapshot::{read_values, DataEntry};
 use sovd_client::{DataQuery, EntityRef, SovdClient};
 
 use crate::table::Table;
-use crate::CliError;
+use crate::{emit_json, emit_json_line, CliError};
 
 pub(crate) async fn run(
     client: &SovdClient,
@@ -22,9 +22,7 @@ pub(crate) async fn run(
     let Some(secs) = watch else {
         let values = read_values(client, entity, query).await?;
         return if json {
-            serde_json::to_writer_pretty(&mut *out, &values)?;
-            writeln!(out)?;
-            Ok(())
+            emit_json(out, &values)
         } else {
             Ok(write_table(out, &values)?)
         };
@@ -35,8 +33,7 @@ pub(crate) async fn run(
     loop {
         let values = read_values(client, entity, query).await?;
         if json {
-            serde_json::to_writer(&mut *out, &values)?;
-            writeln!(out)?;
+            emit_json_line(out, &values)?;
         } else {
             let at = timestamp(SystemTime::now());
             writeln!(
