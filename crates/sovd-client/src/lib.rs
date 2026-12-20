@@ -24,6 +24,7 @@ mod client;
 mod entity;
 mod error;
 pub mod flash;
+pub mod intel_hex;
 pub mod models;
 pub mod operations;
 mod query;

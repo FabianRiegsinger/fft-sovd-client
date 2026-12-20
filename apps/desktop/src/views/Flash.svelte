@@ -25,6 +25,8 @@
   let uploadId = $state("update-example");
   let category = $state("updates");
   let updateId = $state("");
+  let fileSignature = $state("");
+  let expectVersion = $state("");
   let updatesOn = $state("");
   let confirming = $state(false);
 
@@ -72,7 +74,12 @@
   });
 
   // Before/after for the run shown in the progress card.
-  let flashed = $state<{ target: string; before: string | null | undefined; after?: string | null } | null>(null);
+  let flashed = $state<{
+    target: string;
+    before: string | null | undefined;
+    after?: string | null;
+    expect?: string;
+  } | null>(null);
 
   const packageName = $derived(packagePath.split(/[\\/]/).pop() ?? "");
   const canStart = $derived(packagePath !== "" && targetEntity.trim() !== "" && uploadId.trim() !== "");
@@ -162,9 +169,20 @@
   });
   onDestroy(() => unlisten?.());
 
+  // Set when the server finished but the version read afterwards says the
+  // flash did not take (expected version, or "must change" in Settings).
+  const verifyProblem = $derived.by(() => {
+    if (!flashed || flashed.after === undefined || current?.stage !== "completed") return null;
+    const want = flashed.expect;
+    if (want && flashed.after !== want) return `${flashed.target} reports ${flashed.after ?? "no version"}, expected ${want}`;
+    if ((prefs.value?.flash.requireVersionChange ?? false) && flashed.after === flashed.before)
+      return `${flashed.target} still reports ${flashed.after ?? "no version"}`;
+    return null;
+  });
+
   async function readVersionAfter() {
     const run = flashed;
-    if (!run || !checkVersion) return;
+    if (!run || !(checkVersion || run.expect || prefs.value?.flash.requireVersionChange)) return;
     const after = await api.softwareVersion(run.target).catch(() => null);
     if (flashed === run) {
       flashed = { ...run, after };
@@ -185,7 +203,7 @@
   async function start() {
     confirming = false;
     startError = null;
-    flashed = { target: targetEntity.trim(), before: installedVersion };
+    flashed = { target: targetEntity.trim(), before: installedVersion, expect: expectVersion.trim() || undefined };
     log = [];
     reached = -1;
     current = {
@@ -205,6 +223,8 @@
         phaseTimeoutSecs: prefs.value?.flash.phaseTimeoutSecs || null,
         lostContactSecs: prefs.value?.flash.lostContactSecs ?? 120,
         cleanup: prefs.value?.flash.cleanup ?? true,
+        validateHex: prefs.value?.flash.validateHex ?? true,
+        fileSignature: fileSignature.trim() || null,
       });
     } catch (e) {
       current = null;
@@ -299,6 +319,16 @@
         <label class="field grow">
           <span class="label">Updates collection on</span>
           <input placeholder="vehicle level, or e.g. apps/ota_manager" bind:value={updatesOn} disabled={running} />
+        </label>
+        <label class="field grow">
+          <span class="label">File signature</span>
+          <input placeholder="automatic: sha256 of the package" bind:value={fileSignature} disabled={running}
+            title="Sent as the manifest's file_signature, e.g. a vendor signature" />
+        </label>
+        <label class="field grow">
+          <span class="label">Expected version after</span>
+          <input placeholder="any" bind:value={expectVersion} disabled={running}
+            title="Count the flash as failed unless the ECU reports this sw.version afterwards" />
         </label>
       </div>
     {/if}
@@ -398,6 +428,10 @@
 
       {#if current.stage === "failed" || current.stage === "cancelled"}
         <div class="banner {current.stage}">{current.message}</div>
+      {/if}
+
+      {#if verifyProblem}
+        <div class="banner failed">Flashed, but {verifyProblem}</div>
       {/if}
 
       {#if flashed && flashed.after !== undefined && (flashed.before || flashed.after)}

@@ -17,6 +17,7 @@
     onBatchEvent,
     type BatchPlan,
     type BlockSet,
+    type HexSummary,
     type BatchReport,
     type StepResult,
   } from "../lib/batch";
@@ -51,9 +52,23 @@
   let blockMenu = $state(false);
   let dragging = $state(false);
   const blockProblems = $derived(blocks?.set.problems ?? []);
+  // Block ids guessed from a bare hex part of a name must be confirmed.
+  const guessed = $derived(blocks?.set.files.filter((f) => f.detection === "hexPart") ?? []);
+  let mappingChecked = $state(false);
+  $effect(() => {
+    // A new or re-mapped set needs a new confirmation.
+    void blocks;
+    mappingChecked = false;
+  });
   const blocksReady = $derived(
-    blocks !== null && blockProblems.length === 0 && blocks.target !== "" && plan.steps.length > 0,
+    blocks !== null && blockProblems.length === 0 && blocks.target !== "" && plan.steps.length > 0 &&
+      (guessed.length === 0 || mappingChecked),
   );
+
+  function hexSpan(h: HexSummary): string {
+    const f = (n: number) => "0x" + n.toString(16).toUpperCase().padStart(8, "0");
+    return `${f(h.start)}–${f(Math.max(h.start, h.end - 1))}`;
+  }
 
   const canAdd = $derived(draft.package !== "" && draft.target.trim() !== "" && !running && blocks === null);
   const title = $derived(blocks ? "Blocks" : plan.name || (planPath ? fileName(planPath).replace(/\.json$/i, "") : "Batch"));
@@ -335,7 +350,9 @@
           <div class="what">
             <div class="line">
               {#if blocks?.set.files[i]?.block}
-                <span class="block mono">{blocks.set.files[i].block}</span>
+                <span class="block mono" class:guess={blocks.set.files[i].detection === "hexPart"}
+                  title={blocks.set.files[i].detection === "hexPart" ? "Guessed from the file name: check it" : ""}>
+                  {blocks.set.files[i].block}{blocks.set.files[i].detection === "hexPart" ? "?" : ""}</span>
               {/if}
               <span class="target">{step.target}</span>
               <span class="arrow">←</span>
@@ -351,7 +368,7 @@
             {:else if r?.status === "skipped"}
               <div class="sub">skipped</div>
             {:else if blocks}
-              <div class="sub">{((blocks.set.files[i]?.size ?? 0) / 1024).toFixed(1)} KiB{#if blocks.set.files[i]?.name.includes("/")}&nbsp;· in {blocks.set.files[i].name.split("/").slice(0, -1).join("/")}{/if}</div>
+              <div class="sub">{((blocks.set.files[i]?.size ?? 0) / 1024).toFixed(1)} KiB{#if blocks.set.files[i]?.hex}&nbsp;· <span class="mono">{hexSpan(blocks.set.files[i].hex!)}</span>{/if}{#if blocks.set.files[i]?.name.includes("/")}&nbsp;· in {blocks.set.files[i].name.split("/").slice(0, -1).join("/")}{/if}</div>
             {:else}
               <label class="sub expect">
                 expect
@@ -426,6 +443,12 @@
       {#if !blocks}
         <button onclick={add} disabled={!canAdd} title="Add the package and target from the form above">Add to batch</button>
       {/if}
+      {#if blocks && guessed.length > 0 && !running}
+        <label class="toggle guess-ok" title="Block ids marked ? were guessed from the file names">
+          <input type="checkbox" bind:checked={mappingChecked} />
+          I checked the {guessed.length} guessed block id{guessed.length === 1 ? "" : "s"}
+        </label>
+      {/if}
       {#if running}
         <button class="secondary" onclick={cancel} disabled={cancelling}>{cancelling ? "Stopping…" : "Stop"}</button>
       {:else}
@@ -490,6 +513,7 @@
   .menu button:hover { background: var(--surface-2); }
   .blocks-head { display: flex; align-items: baseline; gap: 6px; font-size: 12.5px; min-width: 0; }
   .blocks-head .src { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .block.guess { outline: 1px dashed var(--c-warn, #c77700); }
   .block { flex: none; font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 6px;
     background: color-mix(in srgb, var(--accent) 18%, transparent); }
   .block-notes { display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; }

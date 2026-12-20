@@ -550,8 +550,23 @@ pub struct FlashArgs {
     #[arg(long)]
     pub no_cleanup: bool,
     /// Do not read the target's sw.version before and after flashing.
-    #[arg(long)]
+    #[arg(long, conflicts_with_all = ["expect_version", "require_version_change"])]
     pub no_version_check: bool,
+    /// Fail unless the target reports this sw.version after flashing.
+    #[arg(long)]
+    pub expect_version: Option<String>,
+    /// Fail when the target's sw.version is the same after flashing.
+    /// [default: flash.requireVersionChange, else off]
+    #[arg(long)]
+    pub require_version_change: bool,
+    /// File whose text is sent as the manifest's `file_signature` (e.g. a
+    /// vendor signature). Default: sha256:<hex> of the package.
+    #[arg(long)]
+    pub signature_file: Option<std::path::PathBuf>,
+    /// Do not check .hex packages as Intel HEX before uploading.
+    /// [default: flash.validateHex, else check]
+    #[arg(long)]
+    pub no_hex_check: bool,
 }
 
 #[derive(Debug, Subcommand)]
@@ -672,6 +687,10 @@ pub struct BlocksArgs {
     /// Do not read sw.version before and after each block.
     #[arg(long)]
     pub no_version_check: bool,
+    /// Flash even when block ids were guessed from file names, without
+    /// asking. Check the mapping with --dry-run first.
+    #[arg(long, short = 'y')]
+    pub yes: bool,
 }
 
 #[derive(Debug, Args)]
@@ -988,6 +1007,8 @@ pub enum CliError {
     Upload(#[from] sovd_client::updates::UploadError),
     #[error("{0}")]
     Failed(String),
+    #[error("verification failed: {0}")]
+    Verify(String),
     #[error("token: {0}")]
     Secret(#[from] fft_core::secrets::SecretError),
 }

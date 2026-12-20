@@ -189,6 +189,8 @@ fn plan(pkg: &std::path::Path, mode: FlashMode) -> FlashPlan {
         phase_timeout_secs: Some(5),
         lost_contact_secs: 2,
         cleanup: true,
+        validate_hex: true,
+        file_signature: None,
     }
 }
 
@@ -349,10 +351,13 @@ mod tempfile_path {
     pub struct TempFile(std::path::PathBuf);
     impl TempFile {
         pub fn new(bytes: &[u8]) -> Self {
+            Self::with_ext(bytes, "bin")
+        }
+        pub fn with_ext(bytes: &[u8], ext: &str) -> Self {
             static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
             let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let p = std::env::temp_dir()
-                .join(format!("sovd-flash-test-{}-{n}.bin", std::process::id()));
+                .join(format!("sovd-flash-test-{}-{n}.{ext}", std::process::id()));
             std::fs::write(&p, bytes).unwrap();
             Self(p)
         }
@@ -551,4 +556,45 @@ async fn failed_execute_cleans_up() {
         .unwrap()
         .deleted
         .contains(&"update:firmware-v1".to_owned()));
+}
+
+#[tokio::test]
+async fn invalid_intel_hex_is_not_uploaded() {
+    let (base, state) = serve(Mock::default()).await;
+    let client = SovdClient::builder().base_url(base).build().unwrap();
+    let pkg = tempfile_path::TempFile::with_ext(b":0400000001020304F3\n:00000001FF\n", "hex");
+    let (_, sink) = collector();
+    let err = run_flash(
+        &client,
+        &plan(pkg.path(), FlashMode::Stepwise),
+        CancellationToken::new(),
+        sink,
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(err, FlashError::InvalidHex { .. }), "{err}");
+    assert!(err.to_string().contains("checksum"), "{err}");
+    assert!(state.lock().unwrap().bulk.is_empty());
+}
+
+#[tokio::test]
+async fn valid_hex_flashes_with_a_given_signature() {
+    let (base, state) = serve(Mock::default()).await;
+    let client = SovdClient::builder().base_url(base).build().unwrap();
+    let pkg = tempfile_path::TempFile::with_ext(b":0400000001020304F2\n:00000001FF\n", "hex");
+    let (events, sink) = collector();
+    let mut p = plan(pkg.path(), FlashMode::Stepwise);
+    p.file_signature = Some("vendor:abc".into());
+    run_flash(&client, &p, CancellationToken::new(), sink)
+        .await
+        .unwrap();
+    let st = state.lock().unwrap();
+    assert_eq!(
+        st.manifests["firmware-v1"]["targets"][0]["file_signature"],
+        "vendor:abc"
+    );
+    assert!(events.lock().unwrap().iter().any(|e| e
+        .detail
+        .as_deref()
+        .is_some_and(|d| d.starts_with("Intel HEX OK"))));
 }

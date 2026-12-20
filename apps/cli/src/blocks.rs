@@ -40,6 +40,18 @@ fn open(args: &BlocksArgs, settings: &Settings) -> Result<BlockSet, CliError> {
     Ok(set)
 }
 
+/// Asks on the terminal. `false` without one (scripts must pass `--yes`).
+fn confirm(question: &str) -> Result<bool, CliError> {
+    use std::io::IsTerminal;
+    if !std::io::stdin().is_terminal() || !std::io::stderr().is_terminal() {
+        return Ok(false);
+    }
+    eprint!("{question}");
+    let mut answer = String::new();
+    std::io::stdin().read_line(&mut answer)?;
+    Ok(matches!(answer.trim(), "y" | "Y" | "yes" | "Yes"))
+}
+
 fn kib(bytes: u64) -> String {
     #[allow(clippy::cast_precision_loss)]
     let k = bytes as f64 / 1024.0;
@@ -54,7 +66,7 @@ fn print_set(set: &BlockSet, out: &mut impl Write) -> Result<(), CliError> {
         if set.archive { "Archive" } else { "Folder" },
         set.source.display()
     )?;
-    let mut t = Table::new(["#", "BLOCK", "FILE", "SIZE", "TARGET", "NOTE"]);
+    let mut t = Table::new(["#", "BLOCK", "FILE", "SIZE", "ADDRESSES", "TARGET", "NOTE"]);
     let mut n = 0usize;
     for f in &set.files {
         let num = if f.block.is_some() {
@@ -68,8 +80,14 @@ fn print_set(set: &BlockSet, out: &mut impl Write) -> Result<(), CliError> {
             f.block.clone().unwrap_or_else(|| "?".into()),
             f.name.clone(),
             kib(f.size),
+            f.hex
+                .as_ref()
+                .map_or_else(String::new, sovd_client::intel_hex::HexSummary::span),
             f.target.clone().unwrap_or_default(),
-            f.problem.clone().unwrap_or_default(),
+            f.problem
+                .clone()
+                .or_else(|| f.guessed().then(|| "id guessed from name".into()))
+                .unwrap_or_default(),
         ]);
     }
     t.write(out)?;
@@ -179,10 +197,30 @@ pub async fn run(
         );
         return Err(not_ready(&set));
     }
+    let guessed = set.guessed();
+    if !guessed.is_empty() && !args.yes {
+        let names = guessed
+            .iter()
+            .map(|f| format!("{} -> {}", f.name, f.block.as_deref().unwrap_or("?")))
+            .collect::<Vec<_>>()
+            .join(", ");
+        if !confirm(&format!(
+            "Block ids were guessed from the file names ({names}). Flash in this order? [y/N] "
+        ))? {
+            log.log("flash", "blocks not flashed: guessed mapping not confirmed");
+            return Err(CliError::Usage(format!(
+                "not flashing: block ids were guessed from the file names ({names}). \
+                 Check them with --dry-run, then pass --yes, or set the naming with --pattern."
+            )));
+        }
+    }
     let (plan, plans) = resolve(args, &set, settings)?;
     let options = RunOptions {
         continue_on_error: args.continue_on_error,
-        check_version: !args.no_version_check && settings.flash.check_version,
+        versions: fft_core::batch::VersionPolicy {
+            check: !args.no_version_check && settings.flash.check_version,
+            require_change: settings.flash.require_version_change,
+        },
         json,
         verbose,
     };

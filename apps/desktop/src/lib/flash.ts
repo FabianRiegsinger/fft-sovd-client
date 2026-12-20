@@ -25,6 +25,8 @@ export interface FlashPlan {
   phaseTimeoutSecs?: number | null;
   lostContactSecs?: number;
   cleanup?: boolean;
+  validateHex?: boolean;
+  fileSignature?: string | null;
 }
 
 export type FlashStage =

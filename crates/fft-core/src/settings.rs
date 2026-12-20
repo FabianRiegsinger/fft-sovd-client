@@ -93,6 +93,7 @@ pub enum FlashModeSetting {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
+#[allow(clippy::struct_excessive_bools, reason = "independent switches")]
 pub struct FlashSettings {
     /// Entity whose bulk-data store receives packages, as `kind/id`.
     pub upload_to: String,
@@ -115,6 +116,10 @@ pub struct FlashSettings {
     pub confirm: bool,
     /// Read `sw.version` before and after flashing.
     pub check_version: bool,
+    /// Count a flash as failed when `sw.version` is the same afterwards.
+    pub require_version_change: bool,
+    /// Check `.hex` packages as Intel HEX before uploading them.
+    pub validate_hex: bool,
     /// Block sets (a folder or tar.gz of hex files, one per block): regex
     /// whose `block` group (or first group) is the hex block id in a file
     /// name. Empty = built-in detection, see [`crate::blockset`].
@@ -142,6 +147,8 @@ impl Default for FlashSettings {
             cleanup: true,
             confirm: true,
             check_version: true,
+            require_version_change: false,
+            validate_hex: true,
             block_pattern: String::new(),
             block_extensions: vec!["hex".into()],
             expected_blocks: Vec::new(),

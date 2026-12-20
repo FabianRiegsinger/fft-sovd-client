@@ -367,6 +367,25 @@ impl SovdClient {
         filename: Option<&str>,
         on_progress: Option<UploadProgress>,
     ) -> std::result::Result<BulkDataRef, UploadError> {
+        self.upload_bulk_data_file_digest(entity, category, path, filename, on_progress)
+            .await
+            .map(|(r, _)| r)
+    }
+
+    /// Like [`Self::upload_bulk_data_file`], and also returns the SHA-256
+    /// (lowercase hex) of exactly the bytes that were sent.
+    ///
+    /// # Errors
+    /// The file cannot be read, or request, status or decode errors.
+    pub async fn upload_bulk_data_file_digest(
+        &self,
+        entity: &EntityRef,
+        category: &str,
+        path: &Path,
+        filename: Option<&str>,
+        on_progress: Option<UploadProgress>,
+    ) -> std::result::Result<(BulkDataRef, String), UploadError> {
+        use sha2::Digest as _;
         let file = tokio::fs::File::open(path).await?;
         let total = file.metadata().await?.len();
         let name = match filename {
@@ -380,16 +399,23 @@ impl SovdClient {
                 .to_owned(),
         };
         let sent = Arc::new(AtomicU64::new(0));
+        let hasher = Arc::new(std::sync::Mutex::new(sha2::Sha256::new()));
+        let h2 = Arc::clone(&hasher);
         let stream =
             tokio_util::io::ReaderStream::with_capacity(file, 64 * 1024).map(move |chunk| {
-                if let (Ok(c), Some(cb)) = (&chunk, &on_progress) {
-                    let n = c.len() as u64;
-                    let now = sent.fetch_add(n, Ordering::Relaxed).saturating_add(n);
-                    cb(now, total);
+                if let Ok(c) = &chunk {
+                    if let Ok(mut h) = h2.lock() {
+                        h.update(c);
+                    }
+                    if let Some(cb) = &on_progress {
+                        let n = c.len() as u64;
+                        let now = sent.fetch_add(n, Ordering::Relaxed).saturating_add(n);
+                        cb(now, total);
+                    }
                 }
                 chunk
             });
-        Ok(self
+        let r = self
             .upload_body(
                 entity,
                 category,
@@ -397,7 +423,12 @@ impl SovdClient {
                 total,
                 reqwest::Body::wrap_stream(stream),
             )
-            .await?)
+            .await?;
+        let digest = match hasher.lock() {
+            Ok(h) => hex_lower(&h.clone().finalize()),
+            Err(_) => String::new(),
+        };
+        Ok((r, digest))
     }
 
     async fn upload_body(
@@ -425,6 +456,19 @@ impl SovdClient {
             id: id.id,
         })
     }
+}
+
+/// Lowercase hex of `bytes`.
+#[must_use]
+pub fn hex_lower(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    bytes.iter().fold(
+        String::with_capacity(bytes.len().saturating_mul(2)),
+        |mut acc, b| {
+            let _ = write!(acc, "{b:02x}");
+            acc
+        },
+    )
 }
 
 /// Why a file upload failed.

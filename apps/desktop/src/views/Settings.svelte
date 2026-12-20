@@ -169,6 +169,8 @@
           <label class="check"><input type="checkbox" bind:checked={draft.flash.confirm} /> Ask before flashing</label>
           <label class="check"><input type="checkbox" bind:checked={draft.flash.cleanup} /> Remove the update from the server after a failed or cancelled flash</label>
           <label class="check"><input type="checkbox" bind:checked={draft.flash.checkVersion} /> Read the software version before and after</label>
+          <label class="check"><input type="checkbox" bind:checked={draft.flash.requireVersionChange} /> Count a flash as failed when the version did not change</label>
+          <label class="check"><input type="checkbox" bind:checked={draft.flash.validateHex} /> Check .hex packages as Intel HEX before uploading</label>
         </section>
 
         <section>

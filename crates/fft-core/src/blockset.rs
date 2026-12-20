@@ -107,6 +107,18 @@ pub struct BlockFile {
     /// Why this file stops the run, if it does.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub problem: Option<String>,
+    /// What the file holds, when it was checked as Intel HEX.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hex: Option<sovd_client::intel_hex::HexSummary>,
+}
+
+impl BlockFile {
+    /// The block id was guessed from a hex part of the name, not from an
+    /// explicit `0x`/`block` prefix or the configured pattern.
+    #[must_use]
+    pub fn guessed(&self) -> bool {
+        self.detection == Some(Detection::HexPart)
+    }
 }
 
 /// A folder or archive of hex files, mapped to blocks.
@@ -137,6 +149,8 @@ pub struct BlockRules {
     /// Lower-case extensions without the dot; empty = `hex`.
     pub extensions: Vec<String>,
     pub expected: Vec<String>,
+    /// Check `.hex` files as Intel HEX and look for overlapping addresses.
+    pub validate_hex: bool,
 }
 
 impl BlockRules {
@@ -147,6 +161,7 @@ impl BlockRules {
             pattern: (!pattern.is_empty()).then(|| pattern.to_owned()),
             extensions: flash.block_extensions.clone(),
             expected: flash.expected_blocks.clone(),
+            validate_hex: flash.validate_hex,
         }
     }
 
@@ -277,6 +292,46 @@ fn pattern_block(re: &Regex, name: &str) -> Result<(u64, Detection), String> {
         .map_err(|_| format!("pattern matched {:?}, which is not hex", m.as_str()))
 }
 
+/// Checks Intel HEX files and flags any two whose addresses overlap.
+fn check_hex(files: &mut [BlockFile]) {
+    for f in files.iter_mut() {
+        if !sovd_client::intel_hex::is_hex_name(&f.name) {
+            continue;
+        }
+        match fs::read(&f.path) {
+            Ok(bytes) => match sovd_client::intel_hex::validate(&bytes) {
+                Ok(summary) => f.hex = Some(summary),
+                Err(why) => {
+                    f.problem
+                        .get_or_insert_with(|| format!("not valid Intel HEX: {why}"));
+                }
+            },
+            Err(e) => {
+                f.problem.get_or_insert_with(|| format!("cannot read: {e}"));
+            }
+        }
+    }
+    let mut clashes: Vec<(usize, String)> = Vec::new();
+    for (i, a) in files.iter().enumerate() {
+        for (j, b) in files.iter().enumerate() {
+            if i == j {
+                continue;
+            }
+            if let (Some(x), Some(y)) = (&a.hex, &b.hex) {
+                if x.overlaps(y) {
+                    clashes.push((i, format!("addresses overlap with {}", b.name)));
+                    break;
+                }
+            }
+        }
+    }
+    for (i, why) in clashes {
+        if let Some(f) = files.get_mut(i) {
+            f.problem.get_or_insert(why);
+        }
+    }
+}
+
 impl BlockSet {
     /// Opens a folder or archive and maps its files to blocks.
     ///
@@ -355,9 +410,13 @@ impl BlockSet {
                     detection,
                     target: None,
                     problem,
+                    hex: None,
                 }
             })
             .collect();
+        if rules.validate_hex {
+            check_hex(&mut files);
+        }
         let mut count: BTreeMap<u64, usize> = BTreeMap::new();
         for v in files.iter().filter_map(|f| f.value) {
             let n = count.entry(v).or_default();
@@ -409,6 +468,12 @@ impl BlockSet {
         Ok(())
     }
 
+    /// Files whose block id was guessed; worth a look before flashing.
+    #[must_use]
+    pub fn guessed(&self) -> Vec<&BlockFile> {
+        self.files.iter().filter(|f| f.guessed()).collect()
+    }
+
     /// Nothing stops the run.
     #[must_use]
     pub fn ready(&self) -> bool {
@@ -444,6 +509,7 @@ impl BlockSet {
                     package: f.path.clone(),
                     target: f.target.clone()?,
                     expect_version: None,
+                    signature_file: None,
                     update_name: Some(format!(
                         "{} block {} ({})",
                         ecu.trim(),
@@ -699,7 +765,55 @@ mod tests {
     fn write(dir: &Path, name: &str) {
         let p = dir.join(name);
         fs::create_dir_all(p.parent().unwrap()).unwrap();
-        fs::write(p, format!(":00000001FF\n{name}\n")).unwrap();
+        fs::write(p, hex_for(name)).unwrap();
+    }
+
+    /// A valid Intel HEX file with one data byte at an address taken from
+    /// `name`, so different names rarely overlap.
+    fn hex_for(name: &str) -> String {
+        let addr = name
+            .bytes()
+            .fold(7u16, |a, b| a.wrapping_mul(31).wrapping_add(u16::from(b)));
+        let [hi, lo] = addr.to_be_bytes();
+        let rec = [1u8, hi, lo, 0, 0x42];
+        let sum = rec.iter().fold(0u8, |a, b| a.wrapping_add(*b));
+        let mut line = String::from(":");
+        for b in rec.iter().chain(std::iter::once(&0u8.wrapping_sub(sum))) {
+            let _ = std::fmt::Write::write_fmt(&mut line, format_args!("{b:02X}"));
+        }
+        format!("{line}\n:00000001FF\n")
+    }
+
+    #[test]
+    fn flags_invalid_hex_and_overlaps() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("b_0x01.hex"),
+            ":0400000001020304F2\n:00000001FF\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("b_0x02.hex"),
+            ":0400020001020304F0\n:00000001FF\n",
+        )
+        .unwrap();
+        fs::write(dir.path().join("b_0x03.hex"), ":0400100001020304E2\n").unwrap();
+        let set = BlockSet::open(dir.path(), &rules()).unwrap();
+        assert!(!set.ready());
+        let problems = set.problems.join("; ");
+        assert!(
+            problems.contains("addresses overlap with b_0x02.hex"),
+            "{problems}"
+        );
+        assert!(
+            problems.contains("b_0x03.hex: not valid Intel HEX"),
+            "{problems}"
+        );
+        let off = BlockRules {
+            validate_hex: false,
+            ..rules()
+        };
+        assert!(BlockSet::open(dir.path(), &off).unwrap().ready());
     }
 
     fn rules() -> BlockRules {
@@ -802,8 +916,14 @@ mod tests {
         tar_gz(
             &archive,
             &[
-                ("release/ECU_0x02.hex", b":00000001FF\n"),
-                ("release/ECU_0x01.hex", b":00000001FF\n"),
+                (
+                    "release/ECU_0x02.hex",
+                    b":0400000001020304F2\n:00000001FF\n",
+                ),
+                (
+                    "release/ECU_0x01.hex",
+                    b":0400040001020304EE\n:00000001FF\n",
+                ),
                 ("release/._ECU_0x01.hex", b"junk"),
             ],
         );
