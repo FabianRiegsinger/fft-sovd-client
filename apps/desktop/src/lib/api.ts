@@ -142,12 +142,6 @@ export function parseParameters(text: string): unknown {
   return out;
 }
 
-export interface DataValue {
-  id: string;
-  data: unknown;
-  errors?: { path: string; error?: { message: string } }[];
-}
-
 export interface Fault {
   code: string;
   display_code?: string;
@@ -177,8 +171,6 @@ export function errorText(e: unknown): string {
   return String(e);
 }
 
-export const component = (id: string): EntityRef => ({ kind: "component", id });
-
 /** Entity from a SOVD href, e.g. `.../v1/apps/engine_control` -> app engine_control. */
 export function refFromHref(href: string | undefined | null): EntityRef | null {
   const m = /\/(components|apps|areas|functions)\/([^/?#]+)\/?$/.exec(href ?? "");
@@ -190,14 +182,11 @@ export function refFromHref(href: string | undefined | null): EntityRef | null {
 }
 
 export const api = {
-  /** `fft-sovd info`. `url` is the server root or the versioned base URI. */
-  /** `fft-sovd info [--server NAME]`: with a saved server's name, its token is used. */
+  /** `fft-sovd info [--server NAME]`. `baseUrl` is the server root or the versioned base URI;
+   *  with a saved server's name, its token is used. */
   connect: (baseUrl: string, server: string | null = null) =>
     invoke<ConnectionInfo>("connect", { baseUrl, server }),
   disconnect: () => invoke<void>("disconnect"),
-  connectionStatus: () => invoke<boolean>("connection_status"),
-  /** `fft-sovd list components` */
-  listComponents: () => invoke<Component[]>("list_components"),
   /** `fft-sovd list components|apps|areas` */
   listEntities: (kind: EntityKind) => invoke<Component[]>("list_entities", { kind }),
   /** `fft-sovd children ENTITY subcomponents|hosts|contains` */
@@ -207,8 +196,6 @@ export const api = {
   entityDetails: (entity: EntityRef) => invoke<EntityDetails>("entity_details", { entity }),
   /** `fft-sovd data list ENTITY` */
   listData: (entity: EntityRef) => invoke<DataMeta[]>("list_data", { entity }),
-  /** `fft-sovd data read ENTITY ID` */
-  readData: (entity: EntityRef, id: string) => invoke<DataValue>("read_data", { entity, id }),
   /** `fft-sovd data values ENTITY`; `live` reads are kept out of the activity log. */
   readValues: (entity: EntityRef, live = false) => invoke<DataEntry[]>("read_values", { entity, live }),
   /** `fft-sovd faults list ENTITY` */
@@ -234,7 +221,6 @@ export const api = {
   flashCancel: () => invoke<void>("flash_cancel"),
   /** `fft-sovd flash --dry-run` */
   packageInfo: (path: string) => invoke<PackageInfo>("package_info", { path }),
-  /** `fft-sovd sw-version COMPONENT`: `sw.version`, or null if it has none. */
   /** `fft-sovd snapshot ENTITY -o PATH`: everything about the entity as JSON. */
   saveSnapshot: (entity: EntityRef, path: string) => invoke<string>("save_snapshot", { entity, path }),
   /** `fft-sovd diff PATH --entity ENTITY`: changes since the snapshot at PATH. */
@@ -267,6 +253,7 @@ export const api = {
   /** `fft-sovd log show -n MAX [--source ..] [--category ..] [--grep ..]` */
   readActivity: (q: { max: number; sources: string[]; categories: string[]; contains: string | null }) =>
     invoke<ActivityView>("read_activity", q),
+  /** `fft-sovd sw-version COMPONENT`: `sw.version`, or null if it has none. */
   softwareVersion: (component: string) =>
     invoke<string | null>("component_software_version", { component }),
 };
@@ -292,4 +279,15 @@ export function formatSize(n: number): string {
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
+}
+
+/** An ISO time in local format; anything else as it is. */
+export function formatDate(iso: string): string {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString();
+}
+
+/** Last part of a path, on any platform. */
+export function fileName(path: string): string {
+  return path.split(/[\\/]/).pop() ?? path;
 }

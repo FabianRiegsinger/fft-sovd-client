@@ -26,19 +26,17 @@ fn builder(state: &AppState, server: Option<&str>) -> CommandResult<SovdClientBu
     let settings = server
         .and_then(|n| settings.for_server(n).ok())
         .unwrap_or(settings);
-    let tls = settings
-        .tls()
-        .map_err(|e| CommandError::Sovd(e.to_string()))?;
-    let c = settings.connection;
-    let mut b = SovdClient::builder().timeout(Duration::from_secs(c.timeout_secs.max(1)));
+    let tls = settings.tls().map_err(CommandError::other)?;
+    let timeout = Duration::from_secs(settings.connection.timeout_secs.max(1));
+    let mut b = SovdClient::builder().timeout(timeout);
     if !tls.is_default() {
         b = b.http_client(tls.http_client()?);
     }
-    Ok(match c.token.filter(|t| !t.is_empty()) {
-        Some(t) => b.bearer_token(
-            fft_core::secrets::resolve(&t)
-                .map_err(|e| CommandError::Sovd(format!("token: {e}")))?,
-        ),
+    let token = settings
+        .token()
+        .map_err(|e| CommandError::Sovd(format!("token: {e}")))?;
+    Ok(match token {
+        Some(t) => b.bearer_token(t),
         None => b,
     })
 }
@@ -113,11 +111,6 @@ pub async fn disconnect(state: State<'_, AppState>) -> CommandResult<()> {
     Ok(())
 }
 
-#[tauri::command]
-pub async fn connection_status(state: State<'_, AppState>) -> CommandResult<bool> {
-    Ok(state.is_connected().await)
-}
-
 /// Where the activity log is written, or `None` if logging is off.
 #[tauri::command]
 pub async fn log_file_path(state: State<'_, AppState>) -> CommandResult<Option<String>> {
@@ -129,8 +122,7 @@ pub async fn log_file_path(state: State<'_, AppState>) -> CommandResult<Option<S
 #[tauri::command]
 pub async fn reveal_log_file(state: State<'_, AppState>) -> CommandResult<()> {
     let log = state.log();
-    tauri_plugin_opener::reveal_item_in_dir(log.path())
-        .map_err(|e| crate::error::CommandError::Sovd(e.to_string()))
+    tauri_plugin_opener::reveal_item_in_dir(log.path()).map_err(CommandError::other)
 }
 
 #[derive(Serialize)]
@@ -166,8 +158,8 @@ pub async fn read_activity(
                 fft_core::log_reader::tail(&p, max.clamp(1, 2000), &filter)
             })
             .await
-            .map_err(|e| crate::error::CommandError::Sovd(e.to_string()))?
-            .map_err(|e| crate::error::CommandError::Sovd(format!("cannot read the log: {e}")))?
+            .map_err(CommandError::other)?
+            .map_err(|e| CommandError::Sovd(format!("cannot read the log: {e}")))?
         }
         None => Vec::new(),
     };

@@ -68,8 +68,6 @@ export const batchApi = {
   /** `fft-sovd batch PLAN`. Starts in the background; progress arrives as events. */
   start: (plan: BatchPlan, targets: { uploadTo: string; updatesOn: string }) =>
     invoke<void>("batch_start", { plan, targets }),
-  /** Stops the run: the current step stops being followed, the rest are skipped. */
-  cancel: () => invoke<void>("flash_cancel"),
 };
 
 // ── Block sets: a folder or .tar.gz of hex files, one per flash block.
@@ -128,10 +126,6 @@ export function isArchive(path: string): boolean {
 
 export function emptyPlan(): BatchPlan {
   return { continueOnError: false, defaults: {}, steps: [] };
-}
-
-export function fileName(path: string): string {
-  return path.split(/[\\/]/).pop() ?? path;
 }
 
 /** `0x08000000–0x0800FFFF`: the addresses an Intel HEX file writes. */

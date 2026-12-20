@@ -8,10 +8,6 @@ use tauri::State;
 use crate::error::{CommandError, CommandResult};
 use crate::state::AppState;
 
-fn path(e: &EntityRef) -> String {
-    e.segments().join("/")
-}
-
 #[derive(Serialize)]
 pub struct BulkCategory {
     pub category: String,
@@ -27,7 +23,7 @@ pub async fn list_bulk_data(
     entity: EntityRef,
 ) -> CommandResult<Vec<BulkCategory>> {
     state
-        .track("bulk-data list", &path(&entity), async {
+        .track("bulk-data list", &entity.to_string(), async {
             let client = state.client().await?;
             let cats = client.bulk_data_categories(&entity).await?;
             let lists = futures_util::future::join_all(
@@ -104,7 +100,7 @@ pub async fn upload_bulk_data(
                         None,
                     )
                     .await
-                    .map_err(|e| CommandError::Sovd(e.to_string()))?;
+                    .map_err(CommandError::other)?;
                 Ok(r.uri())
             },
         )

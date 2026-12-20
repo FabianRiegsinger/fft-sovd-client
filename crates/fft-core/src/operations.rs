@@ -9,6 +9,8 @@ use serde_json::Value;
 use sovd_client::operations::{ExecutionStatus, Started};
 use sovd_client::{EntityRef, SovdClient};
 
+use crate::batch::ms;
+
 /// How an operation run ended.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -30,10 +32,6 @@ impl Outcome {
     pub fn failed(&self) -> bool {
         self.status == "failed"
     }
-}
-
-fn millis(d: Duration) -> u64 {
-    u64::try_from(d.as_millis()).unwrap_or(u64::MAX)
 }
 
 /// Starts `id` on `entity`. With `wait`, polls an asynchronous run every
@@ -58,7 +56,7 @@ pub async fn run(
                 execution: None,
                 parameters,
                 error: None,
-                elapsed_ms: millis(started.elapsed()),
+                elapsed_ms: ms(started),
             });
         }
         Started::Running { id } => id,
@@ -84,7 +82,7 @@ pub async fn run(
         status: last.status,
         execution: Some(exec),
         parameters: last.parameters,
-        elapsed_ms: millis(started.elapsed()),
+        elapsed_ms: ms(started),
     })
 }
 

@@ -7,7 +7,7 @@ use std::time::Duration;
 use fft_core::log_reader::{self, LogEntry, LogFilter};
 use fft_core::settings::Settings;
 
-use crate::{emit_json, Cli, CliError, LogCategory, LogCmd, LogShow, LogSource};
+use crate::{emit_json, emit_json_line, Cli, CliError, LogCategory, LogCmd, LogShow, LogSource};
 
 /// How often `--follow` looks for new lines.
 const FOLLOW_POLL: Duration = Duration::from_millis(500);
@@ -56,8 +56,7 @@ fn filter(args: &LogShow) -> LogFilter {
 
 fn print(entry: &LogEntry, json: bool, out: &mut impl Write) -> Result<(), CliError> {
     if json {
-        serde_json::to_writer(&mut *out, entry)?;
-        writeln!(out)?;
+        emit_json_line(out, entry)?;
     } else if entry.category.is_empty() {
         writeln!(out, "{}", entry.text)?;
     } else {

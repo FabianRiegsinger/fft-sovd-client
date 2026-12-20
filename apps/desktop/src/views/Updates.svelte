@@ -11,7 +11,7 @@
   let error = $state<string | null>(null);
   let busy = $state(false);
 
-  const finished = $derived(items.filter((u) => isFinished(u)).length);
+  const finished = $derived(items.filter(isFinished).length);
 
   $effect(() => {
     void reloadKey;
@@ -102,14 +102,13 @@
 </div>
 
 <style>
-  .card { padding: 16px 18px; display: flex; flex-direction: column; gap: 10px; }
+  .card { border-radius: 20px; padding: 14px 12px; display: flex; flex-direction: column; gap: 10px; }
   .head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .tools { display: flex; gap: 6px; }
   .mini { height: 26px; padding: 0 10px; font-size: 11.5px; white-space: nowrap; }
   .mini.icon { width: 26px; padding: 0; }
   h2 { white-space: nowrap; }
   .small { font-size: 12.5px; margin: 0; }
-  .card { border-radius: 20px; padding: 14px 12px; }
   ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; max-height: 260px; overflow: auto; }
   li { display: flex; align-items: center; gap: 8px; padding: 6px 4px 6px 10px; border-radius: 10px; background: var(--surface-2); }
   .text { flex: 1; min-width: 0; display: flex; flex-direction: column; }

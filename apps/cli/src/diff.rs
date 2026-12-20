@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use sovd_client::SovdClient;
 
-use crate::{emit_json, CliError, DiffArgs, EntityArg};
+use crate::{emit_json, CliError, DiffArgs, TOOL};
 
 fn read(path: &Path) -> Result<Value, CliError> {
     let text = std::fs::read_to_string(path)
@@ -32,23 +32,19 @@ pub async fn run(
         // Live: the entity the snapshot is of, unless --entity says otherwise.
         let entity = match &args.entity {
             Some(e) => e.0.clone(),
-            None => {
-                before
-                    .get("entity")
-                    .and_then(Value::as_str)
-                    .ok_or_else(|| {
-                        CliError::Usage("the snapshot names no entity; pass --entity".into())
-                    })?
-                    .parse::<EntityArg>()
-                    .map_err(CliError::Usage)?
-                    .0
-            }
+            None => before
+                .get("entity")
+                .and_then(Value::as_str)
+                .ok_or_else(|| {
+                    CliError::Usage("the snapshot names no entity; pass --entity".into())
+                })?
+                .parse()
+                .map_err(CliError::Usage)?,
         };
         let client = client.ok_or_else(|| {
             CliError::Usage("comparing with the live entity needs a server".into())
         })?;
-        let tool = concat!("fft-sovd ", env!("CARGO_PKG_VERSION"));
-        serde_json::to_value(fft_core::snapshot::take(client, &entity, tool).await?)?
+        serde_json::to_value(fft_core::snapshot::take(client, &entity, TOOL).await?)?
     };
     let d = diff(&before, &after);
     if json {

@@ -9,7 +9,7 @@ use sovd_client::bulk_data::BulkDataDescriptor;
 use sovd_client::{EntityRef, SovdClient};
 
 use crate::table::Table;
-use crate::{emit_json, BulkCmd, CliError, EntityArg};
+use crate::{emit_json, setting_entity, BulkCmd, CliError, EntityArg};
 
 /// `--on`, else the `flash.uploadTo` setting (where `flash` uploads to).
 fn holder(on: Option<&EntityArg>, settings: &Settings) -> Result<EntityRef, CliError> {
@@ -22,9 +22,7 @@ fn holder(on: Option<&EntityArg>, settings: &Settings) -> Result<EntityRef, CliE
     } else {
         s
     };
-    s.parse::<EntityArg>()
-        .map(|e| e.0)
-        .map_err(|e| CliError::Usage(format!("setting flash.uploadTo: {e}")))
+    setting_entity(s, "uploadTo")
 }
 
 /// One row of `bulk-data list --json`: the descriptor plus its category.

@@ -52,12 +52,6 @@ fn confirm(question: &str) -> Result<bool, CliError> {
     Ok(matches!(answer.trim(), "y" | "Y" | "yes" | "Yes"))
 }
 
-fn kib(bytes: u64) -> String {
-    #[allow(clippy::cast_precision_loss)]
-    let k = bytes as f64 / 1024.0;
-    format!("{k:.1} KiB")
-}
-
 /// The mapping table, ignored files and problems.
 fn print_set(set: &BlockSet, out: &mut impl Write) -> Result<(), CliError> {
     writeln!(
@@ -79,7 +73,7 @@ fn print_set(set: &BlockSet, out: &mut impl Write) -> Result<(), CliError> {
             num,
             f.block.clone().unwrap_or_else(|| "?".into()),
             f.name.clone(),
-            kib(f.size),
+            crate::bulk::human_size(f.size),
             f.hex
                 .as_ref()
                 .map_or_else(String::new, sovd_client::intel_hex::HexSummary::span),
@@ -176,18 +170,13 @@ pub async fn run(
     if !json {
         print_set(&set, out)?;
     }
-    let mapping = set
-        .files
-        .iter()
-        .map(|f| format!("{}={}", f.block.as_deref().unwrap_or("?"), f.name))
-        .collect::<Vec<_>>()
-        .join(", ");
     log.log(
         "flash",
         &format!(
-            "blocks from {} for {}: {mapping}",
+            "blocks from {} for {}: {}",
             set.source.display(),
-            args.target
+            args.target,
+            set.mapping()
         ),
     );
     if !set.ready() {

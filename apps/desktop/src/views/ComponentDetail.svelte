@@ -3,15 +3,14 @@
   // area) on one page: what it offers, related entities, data and faults.
   import {
     api, errorText, refFromHref, valueText,
-    type Component, type DataMeta, type EntityDetails, type Fault, type FaultDetail,
+    type Component, type DataMeta, type EntityDetails, type Fault, type FaultDetail, type SnapshotDiff,
   } from "../lib/api";
-  import type { EntityKind, EntityRef } from "../lib/flash";
-  import { refreshSummary, select, selectedRef, vehicle } from "../lib/connection.svelte";
+  import type { EntityRef } from "../lib/flash";
+  import { entitiesOf, refreshSummary, select, selectedRef, vehicle } from "../lib/connection.svelte";
   import { prefs } from "../lib/settings.svelte";
   import Operations from "./Operations.svelte";
   import BulkData from "./BulkData.svelte";
   import DiffCard from "./DiffCard.svelte";
-  import type { SnapshotDiff } from "../lib/api";
 
   // Resource collections as the server names them in an entity's body.
   const COLLECTIONS = [
@@ -22,7 +21,6 @@
   const CHILDREN = ["hosts", "contains", "subcomponents"] as const;
   // Links to a single related entity.
   const LINKS: Record<string, string> = { "is-located-on": "Runs on", "belongs-to": "Belongs to" };
-  const PLURAL: Record<EntityKind, string> = { component: "components", app: "apps", area: "areas", function: "functions" };
 
   interface Related { label: string; ref: EntityRef; name: string }
 
@@ -60,8 +58,7 @@
   const current = (ref: EntityRef) => vehicle.selected === ref.id && vehicle.selectedKind === ref.kind;
 
   function nameOf(ref: EntityRef): string {
-    const pool: Component[] = ref.kind === "component" ? vehicle.components : ref.kind === "app" ? vehicle.apps : ref.kind === "area" ? vehicle.areas : [];
-    return pool.find((c) => c.id === ref.id)?.name ?? ref.id;
+    return entitiesOf(ref.kind).find((c) => c.id === ref.id)?.name ?? ref.id;
   }
 
   async function loadRelated(ref: EntityRef, d: EntityDetails): Promise<Related[]> {
@@ -74,10 +71,11 @@
       CHILDREN.filter((rel) => typeof d[rel] === "string").map(async (rel) => {
         const items = await api.listChildren(ref, rel).catch(() => [] as Component[]);
         const label = rel === "hosts" ? "Hosts" : rel === "contains" ? "Contains" : "Subcomponent";
-        return items.flatMap((c) => {
-          const r = refFromHref(c.href) ?? { kind: rel === "subcomponents" ? "component" : "app", id: c.id } as EntityRef;
-          return [{ label, ref: r, name: c.name || c.id }];
-        });
+        return items.map((c) => ({
+          label,
+          ref: refFromHref(c.href) ?? { kind: rel === "subcomponents" ? "component" as const : "app" as const, id: c.id },
+          name: c.name || c.id,
+        }));
       }),
     );
     return [...out, ...lists.flat()];
@@ -245,7 +243,7 @@
       <div class="title">
         <div>
           <h1>{details?.name ?? summary?.name ?? vehicle.selected}</h1>
-          <p class="mono muted">{PLURAL[kind]}/{vehicle.selected}</p>
+          <p class="mono muted">{kind}s/{vehicle.selected}</p>
         </div>
         <div class="head-actions">
           <button onclick={compareSnapshot} disabled={loading || comparing || !details} title="What changed since a saved snapshot, e.g. before flashing (fft-sovd diff FILE)">
@@ -277,7 +275,7 @@
       {#if related.length}
         <div class="related">
           {#each related as r (r.label + r.ref.kind + r.ref.id)}
-            <button class="rel" onclick={() => select(r.ref)} title="Open {PLURAL[r.ref.kind]}/{r.ref.id}">
+            <button class="rel" onclick={() => select(r.ref)} title="Open {r.ref.kind}s/{r.ref.id}">
               <span class="rk">{r.label}</span>
               <span class="rn">{r.name}</span>
               <span class="rt">{r.ref.kind}</span>
@@ -398,7 +396,6 @@
   .stack { display: flex; flex-direction: column; gap: 10px; }
   /* Lives in the narrow right-hand column, so everything is packed tight. */
   .card { padding: 14px 16px; }
-  .card h2 { font-size: 15px; }
   .title { display: flex; flex-direction: column; gap: 10px; }
   .title h1 { font-size: 18px; }
   .title p { margin: 2px 0 0; font-size: 12px; }

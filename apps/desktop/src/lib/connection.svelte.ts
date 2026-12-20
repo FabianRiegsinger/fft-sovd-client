@@ -1,6 +1,6 @@
 // App-wide state (Svelte 5 runes): the connection, the server's components
 // and the one that is selected. Every panel reads from here.
-import { api, type Component, type ConnectionInfo } from "./api";
+import { api, errorText, type Component, type ConnectionInfo } from "./api";
 import type { EntityKind, EntityRef } from "./flash";
 
 export interface ComponentSummary extends Component {
@@ -40,27 +40,31 @@ export function select(ref: EntityRef) {
   vehicle.selected = ref.id;
 }
 
+/** The loaded entities of one kind (functions are not listed). */
+export function entitiesOf(kind: EntityKind): ComponentSummary[] {
+  return { component: vehicle.components, app: vehicle.apps, area: vehicle.areas, function: [] }[kind];
+}
+
 /** Loads the components, then each one's software version and fault count. */
 export async function loadComponents() {
   vehicle.loading = true;
   vehicle.error = null;
   try {
     const [list, apps, areas] = await Promise.all([
-      api.listComponents(),
+      api.listEntities("component"),
       api.listEntities("app").catch(() => [] as Component[]),
       api.listEntities("area").catch(() => [] as Component[]),
     ]);
     vehicle.components = list.map((c) => ({ ...c }));
     vehicle.apps = apps;
     vehicle.areas = areas;
-    const pool = { component: list, app: apps, area: areas, function: [] as Component[] }[vehicle.selectedKind];
-    if (!vehicle.selected || !pool.some((c) => c.id === vehicle.selected)) {
+    if (!entitiesOf(vehicle.selectedKind).some((c) => c.id === vehicle.selected)) {
       vehicle.selectedKind = "component";
       vehicle.selected = list[0]?.id ?? null;
     }
   } catch (e) {
     vehicle.components = [];
-    vehicle.error = String((e as { message?: string })?.message ?? e);
+    vehicle.error = errorText(e);
   } finally {
     vehicle.loading = false;
   }

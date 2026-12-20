@@ -1,12 +1,11 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
-  import { api, errorText, type PackageInfo } from "../lib/api";
+  import { api, errorText, fileName, formatSize, type PackageInfo } from "../lib/api";
   import { hexSpan } from "../lib/batch";
   import Batch from "./Batch.svelte";
   import { refreshSummary, vehicle } from "../lib/connection.svelte";
   import { parseEntity, prefs, flashTargets } from "../lib/settings.svelte";
   import {
-    formatBytes,
     isFinal,
     onFlashProgress,
     pickPackage,
@@ -83,7 +82,7 @@
     expect?: string;
   } | null>(null);
 
-  const packageName = $derived(packagePath.split(/[\\/]/).pop() ?? "");
+  const packageName = $derived(fileName(packagePath));
   const canStart = $derived(packagePath !== "" && targetEntity.trim() !== "" && uploadId.trim() !== "");
 
   // ── Run state ───────────────────────────────────────────────────────────
@@ -356,7 +355,7 @@
           <dt>Target</dt><dd><code>{targetEntity.trim()}</code>{#if expectVersion.trim()}, expect <code>{expectVersion.trim()}</code> after{/if}</dd>
           <dt>Installed</dt><dd>{#if installedVersion}<code>{installedVersion}</code>{:else}unknown{/if}</dd>
           {#if pkgInfo}
-            <dt>Size</dt><dd>{formatBytes(pkgInfo.size)} ({pkgInfo.size.toLocaleString()} bytes)</dd>
+            <dt>Size</dt><dd>{formatSize(pkgInfo.size)} ({pkgInfo.size.toLocaleString()} bytes)</dd>
             <dt>SHA-256</dt><dd><code class="hash">{pkgInfo.sha256}</code></dd>
             {#if pkgInfo.hex}
               <dt>Intel HEX</dt><dd>valid, {pkgInfo.hex.records} records, {hexSpan(pkgInfo.hex)}</dd>
@@ -453,7 +452,7 @@
       </div>
       <div class="meta">
         {#if current.stage === "uploading" && current.bytesTotal}
-          {formatBytes(current.bytesSent ?? 0)} of {formatBytes(current.bytesTotal)}
+          {formatSize(current.bytesSent ?? 0)} of {formatSize(current.bytesTotal)}
         {:else if current.updateId}
           Update <code>{current.updateId}</code>
         {/if}
@@ -512,7 +511,7 @@
         </ul>
         {#if logFile}
           <div class="log-file">
-            <span title={logFile}>Profiled to <span class="mono">{logFile.split(/[\\/]/).pop()}</span></span>
+            <span title={logFile}>Profiled to <span class="mono">{fileName(logFile)}</span></span>
             <button class="mini" onclick={() => api.revealLogFile()}>Show in folder</button>
           </div>
         {/if}

@@ -1,17 +1,10 @@
 <script lang="ts">
   // Settings sheet: Cmd+, on macOS (app menu), Ctrl+, elsewhere, or the gear.
   import { errorText } from "../lib/api";
-  import { parseEntity, prefs, resetSettings, saveSettings, type Settings } from "../lib/settings.svelte";
+  import { parseEntity, prefs, resetSettings, saveSettings, storeName, type Settings } from "../lib/settings.svelte";
   import TokenField from "./TokenField.svelte";
 
-  const storeName = navigator.platform.startsWith("Mac")
-    ? "macOS Keychain"
-    : navigator.platform.startsWith("Win")
-      ? "Windows Credential Manager"
-      : "system keyring";
-
   let draft = $state<Settings | null>(prefs.value ? structuredClone($state.snapshot(prefs.value)) : null);
-  if (draft) draft.servers ??= [];
   let error = $state<string | null>(null);
   let saving = $state(false);
   let warnings = $state<string[]>([]);
@@ -43,7 +36,7 @@
           url: p.url.trim(),
           token: p.token?.trim() || null,
           uploadTo: p.uploadTo?.trim() || null,
-          updatesOn: p.updatesOn === undefined || p.updatesOn === null || p.updatesOn.trim() === "" ? null : p.updatesOn.trim(),
+          updatesOn: p.updatesOn?.trim() || null,
         }));
       warnings = await saveSettings(s);
       // Show what stayed in plain text; the next Save closes.

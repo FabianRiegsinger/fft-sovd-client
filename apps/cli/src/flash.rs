@@ -7,11 +7,10 @@ use std::sync::Arc;
 use sovd_client::flash::{software_version, FlashEvent, FlashMode, FlashPlan, FlashStage};
 use sovd_client::{EntityRef, SovdClient};
 use tokio::sync::mpsc;
-use tokio_util::sync::CancellationToken;
 
-use fft_core::settings::{FlashModeSetting, Settings};
+use fft_core::settings::Settings;
 
-use crate::{CliError, EntityArg, FlashArgs};
+use crate::{cancel_on_ctrl_c, emit_json_line, setting_entity, CliError, FlashArgs};
 
 impl FlashArgs {
     /// The plan from the flags, with the settings filling what is not given.
@@ -20,21 +19,10 @@ impl FlashArgs {
     /// An entity path in the settings does not parse.
     pub fn plan(&self, settings: &Settings) -> Result<FlashPlan, CliError> {
         let f = &settings.flash;
-        let entity = |text: &str, key: &str| {
-            text.parse::<EntityArg>()
-                .map(|e| e.0)
-                .map_err(|e| CliError::Usage(format!("setting flash.{key}: {e}")))
-        };
         let upload_to = match &self.upload_to {
             Some(e) => e.0.clone(),
-            None => entity(&f.upload_to, "uploadTo")?,
+            None => setting_entity(&f.upload_to, "uploadTo")?,
         };
-        let updates_entity = match &self.updates_on {
-            Some(e) => Some(e.0.clone()),
-            None if f.updates_on.trim().is_empty() => None,
-            None => Some(entity(&f.updates_on, "updatesOn")?),
-        };
-        let automated = self.automated || (!self.stepwise && f.mode == FlashModeSetting::Automated);
         Ok(FlashPlan {
             package: self.package.clone(),
             upload_to,
@@ -42,11 +30,13 @@ impl FlashArgs {
             update_id: self.id.clone(),
             update_name: self.name.clone(),
             target_entity: self.target.clone(),
-            updates_entity,
-            mode: if automated {
+            updates_entity: crate::updates::holder(self.updates_on.as_ref(), settings)?,
+            mode: if self.automated {
                 FlashMode::Automated
-            } else {
+            } else if self.stepwise {
                 FlashMode::Stepwise
+            } else {
+                f.mode
             },
             poll_interval_ms: self.poll_ms.unwrap_or(f.poll_ms),
             phase_timeout_secs: Some(self.phase_timeout.unwrap_or(f.phase_timeout_secs))
@@ -93,29 +83,13 @@ pub async fn run(
     } else {
         None
     };
+    let before_text = before.as_deref().unwrap_or("unknown");
     if check_version {
-        log.log(
-            "flash",
-            &format!(
-                "{} software before: {}",
-                args.target,
-                before.as_deref().unwrap_or("unknown")
-            ),
-        );
-        writeln!(
-            out,
-            "{} software before: {}",
-            args.target,
-            before.as_deref().unwrap_or("unknown")
-        )?;
+        let line = format!("{} software before: {before_text}", args.target);
+        log.log("flash", &line);
+        writeln!(out, "{line}")?;
     }
-    let cancel = CancellationToken::new();
-    let on_ctrl_c = cancel.clone();
-    let ctrl_c = tokio::spawn(async move {
-        if tokio::signal::ctrl_c().await.is_ok() {
-            on_ctrl_c.cancel();
-        }
-    });
+    let (cancel, ctrl_c) = cancel_on_ctrl_c();
 
     let (tx, mut rx) = mpsc::unbounded_channel::<FlashEvent>();
     let sink = Arc::new(move |e: FlashEvent| {
@@ -125,10 +99,7 @@ pub async fn run(
 
     let flow = fft_core::flash_lock::run_flash_locked(client, &plan, cancel, sink);
     let print = async {
-        let mut printer = Printer {
-            verbose,
-            ..Printer::default()
-        };
+        let mut printer = Printer::new(verbose);
         while let Some(event) = rx.recv().await {
             log.flash_event(&event);
             printer.print(out, json, &event)?;
@@ -161,9 +132,8 @@ pub async fn run(
         } else {
             writeln!(
                 out,
-                "{} software after:  {after_text} (was {})",
-                args.target,
-                before.as_deref().unwrap_or("unknown")
+                "{} software after:  {after_text} (was {before_text})",
+                args.target
             )?;
         }
     }
@@ -307,9 +277,7 @@ impl Printer {
         e: &FlashEvent,
     ) -> Result<(), CliError> {
         if json {
-            serde_json::to_writer(&mut *out, e)?;
-            writeln!(out)?;
-            return Ok(());
+            return emit_json_line(out, e);
         }
         if let Some(d) = &e.detail {
             if self.verbose {

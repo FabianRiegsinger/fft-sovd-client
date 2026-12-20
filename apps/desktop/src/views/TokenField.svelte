@@ -1,20 +1,17 @@
 <script lang="ts">
   // A bearer token input. Tokens saved to the macOS Keychain / Linux keyring
   // come back as a reference (keyring:...), shown as a badge instead of text.
+  import { storeName } from "../lib/settings.svelte";
+
   let { value = $bindable(), placeholder = "none" }: { value: string | null | undefined; placeholder?: string } = $props();
 
   let show = $state(false);
-  const store = navigator.platform.startsWith("Mac")
-    ? "Keychain"
-    : navigator.platform.startsWith("Win")
-      ? "Credential Manager"
-      : "keyring";
   const stored = $derived(typeof value === "string" && value.startsWith("keyring:"));
 </script>
 
 <div class="inline">
   {#if stored}
-    <span class="stored" title="Stored in the {store} as {value}">🔒 Stored</span>
+    <span class="stored" title="Stored in the {storeName} as {value}">🔒 Stored</span>
     <button type="button" class="mini" title="Enter a new token" onclick={() => (value = "")}>Change</button>
     <button type="button" class="mini" title="Remove the token" aria-label="Remove the token" onclick={() => (value = null)}>✕</button>
   {:else}

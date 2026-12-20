@@ -15,7 +15,7 @@ use reqwest::{Method, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::client::SovdClient;
+use crate::client::{with, SovdClient};
 use crate::entity::EntityRef;
 use crate::error::Result;
 
@@ -83,12 +83,6 @@ impl ExecutionStatus {
 struct StartedBody {
     id: Option<String>,
     parameters: Option<Value>,
-}
-
-fn with<'a>(entity: &'a EntityRef, tail: &[&'a str]) -> Vec<&'a str> {
-    let mut v = entity.segments();
-    v.extend_from_slice(tail);
-    v
 }
 
 impl SovdClient {

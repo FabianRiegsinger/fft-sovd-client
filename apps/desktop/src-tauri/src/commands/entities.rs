@@ -2,28 +2,17 @@
 //! an `fft-sovd` CLI command (noted per function).
 
 use fft_core::snapshot::DataEntry;
-use sovd_client::models::{DataMetadata, DataValue, Fault, FaultDetail};
+use sovd_client::models::{DataMetadata, Fault, FaultDetail};
 use sovd_client::{
     DataQuery, EntityCapabilities, EntityKind, EntityRef, EntityReference, FaultQuery,
 };
 use tauri::State;
 
-fn path(e: &EntityRef) -> String {
-    e.segments().join("/")
-}
-
 use crate::error::{CommandError, CommandResult};
 use crate::state::AppState;
 
-/// `fft-sovd list components`
-#[tauri::command]
-pub async fn list_components(state: State<'_, AppState>) -> CommandResult<Vec<EntityReference>> {
-    state
-        .track("list components", "", async {
-            Ok(state.client().await?.list_components().await?)
-        })
-        .await
-}
+/// The `tool` field of snapshots the app takes.
+const TOOL: &str = concat!("fft-sovd-client ", env!("CARGO_PKG_VERSION"));
 
 /// `fft-sovd list components|apps|areas`
 #[tauri::command]
@@ -50,7 +39,7 @@ pub async fn entity_details(
     entity: EntityRef,
 ) -> CommandResult<EntityCapabilities> {
     state
-        .track("entity", &path(&entity), async {
+        .track("entity", &entity.to_string(), async {
             Ok(state.client().await?.entity(&entity).await?)
         })
         .await
@@ -63,26 +52,12 @@ pub async fn list_data(
     entity: EntityRef,
 ) -> CommandResult<Vec<DataMetadata>> {
     state
-        .track("data list", &path(&entity), async {
+        .track("data list", &entity.to_string(), async {
             Ok(state
                 .client()
                 .await?
                 .list_data(&entity, &DataQuery::default())
                 .await?)
-        })
-        .await
-}
-
-/// `fft-sovd data read ENTITY ID`
-#[tauri::command]
-pub async fn read_data(
-    state: State<'_, AppState>,
-    entity: EntityRef,
-    id: String,
-) -> CommandResult<DataValue> {
-    state
-        .track("data read", &format!("{} {id}", path(&entity)), async {
-            Ok(state.client().await?.read_data(&entity, &id).await?)
         })
         .await
 }
@@ -103,7 +78,7 @@ pub async fn read_values(
     if live {
         read.await
     } else {
-        state.track("data values", &path(&entity), read).await
+        state.track("data values", &entity.to_string(), read).await
     }
 }
 
@@ -116,8 +91,7 @@ pub async fn clear_faults(
     codes: Vec<String>,
 ) -> CommandResult<Vec<String>> {
     let target = format!(
-        "{} {}",
-        path(&entity),
+        "{entity} {}",
         if codes.is_empty() {
             "--all".to_owned()
         } else {
@@ -139,7 +113,7 @@ pub async fn list_faults(
     entity: EntityRef,
 ) -> CommandResult<Vec<Fault>> {
     state
-        .track("faults list", &path(&entity), async {
+        .track("faults list", &entity.to_string(), async {
             Ok(state
                 .client()
                 .await?
@@ -157,7 +131,7 @@ pub async fn get_fault(
     code: String,
 ) -> CommandResult<FaultDetail> {
     state
-        .track("faults get", &format!("{} {code}", path(&entity)), async {
+        .track("faults get", &format!("{entity} {code}"), async {
             Ok(state.client().await?.get_fault(&entity, &code).await?)
         })
         .await
@@ -172,19 +146,14 @@ pub async fn save_snapshot(
     path: String,
 ) -> CommandResult<String> {
     state
-        .track(
-            "snapshot",
-            &format!("{} -> {path}", self::path(&entity)),
-            async {
-                let client = state.client().await?;
-                let tool = concat!("fft-sovd-client ", env!("CARGO_PKG_VERSION"));
-                let snap = fft_core::snapshot::take(&client, &entity, tool).await?;
-                let text = serde_json::to_string_pretty(&snap).unwrap_or_default();
-                std::fs::write(&path, text + "\n")
-                    .map_err(|e| CommandError::Sovd(format!("cannot write {path}: {e}")))?;
-                Ok(path.clone())
-            },
-        )
+        .track("snapshot", &format!("{entity} -> {path}"), async {
+            let client = state.client().await?;
+            let snap = fft_core::snapshot::take(&client, &entity, TOOL).await?;
+            let text = serde_json::to_string_pretty(&snap).unwrap_or_default();
+            std::fs::write(&path, text + "\n")
+                .map_err(|e| CommandError::Sovd(format!("cannot write {path}: {e}")))?;
+            Ok(path.clone())
+        })
         .await
 }
 
@@ -197,22 +166,16 @@ pub async fn compare_snapshot(
     path: String,
 ) -> CommandResult<fft_core::snapshot_diff::SnapshotDiff> {
     state
-        .track(
-            "diff",
-            &format!("{path} -> {}", self::path(&entity)),
-            async {
-                let text = std::fs::read_to_string(&path)
-                    .map_err(|e| CommandError::Sovd(format!("cannot read {path}: {e}")))?;
-                let before: serde_json::Value = serde_json::from_str(&text)
-                    .map_err(|e| CommandError::Sovd(format!("not a snapshot: {e}")))?;
-                let client = state.client().await?;
-                let tool = concat!("fft-sovd-client ", env!("CARGO_PKG_VERSION"));
-                let now = fft_core::snapshot::take(&client, &entity, tool).await?;
-                let after =
-                    serde_json::to_value(&now).map_err(|e| CommandError::Sovd(e.to_string()))?;
-                Ok(fft_core::snapshot_diff::diff(&before, &after))
-            },
-        )
+        .track("diff", &format!("{path} -> {entity}"), async {
+            let text = std::fs::read_to_string(&path)
+                .map_err(|e| CommandError::Sovd(format!("cannot read {path}: {e}")))?;
+            let before: serde_json::Value = serde_json::from_str(&text)
+                .map_err(|e| CommandError::Sovd(format!("not a snapshot: {e}")))?;
+            let client = state.client().await?;
+            let now = fft_core::snapshot::take(&client, &entity, TOOL).await?;
+            let after = serde_json::to_value(&now).map_err(CommandError::other)?;
+            Ok(fft_core::snapshot_diff::diff(&before, &after))
+        })
         .await
 }
 
@@ -224,18 +187,14 @@ pub async fn list_children(
     relation: String,
 ) -> CommandResult<Vec<EntityReference>> {
     state
-        .track(
-            "children",
-            &format!("{} {relation}", path(&entity)),
-            async {
-                let client = state.client().await?;
-                Ok(match relation.as_str() {
-                    "hosts" => client.hosts(&entity).await?,
-                    "contains" => client.contains(&entity).await?,
-                    "subcomponents" => client.subcomponents(&entity).await?,
-                    other => return Err(CommandError::Sovd(format!("unknown relation {other:?}"))),
-                })
-            },
-        )
+        .track("children", &format!("{entity} {relation}"), async {
+            let client = state.client().await?;
+            Ok(match relation.as_str() {
+                "hosts" => client.hosts(&entity).await?,
+                "contains" => client.contains(&entity).await?,
+                "subcomponents" => client.subcomponents(&entity).await?,
+                other => return Err(CommandError::Sovd(format!("unknown relation {other:?}"))),
+            })
+        })
         .await
 }

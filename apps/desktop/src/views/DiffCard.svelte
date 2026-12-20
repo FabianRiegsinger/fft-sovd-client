@@ -1,19 +1,13 @@
 <script lang="ts">
   // What changed since a saved snapshot (`fft-sovd diff FILE`): software
   // version, data values, faults and offered collections.
-  import type { DiffItem, SnapshotDiff } from "../lib/api";
-  import { valueText } from "../lib/api";
+  import { fileName, formatDate, valueText, type DiffItem, type SnapshotDiff } from "../lib/api";
 
   let { diff, file, onclose }: { diff: SnapshotDiff; file: string; onclose: () => void } = $props();
 
   const count = $derived(
     (diff.swVersion ? 1 : 0) + diff.data.length + diff.faults.length + diff.offers.length,
   );
-
-  function when(iso: string): string {
-    const d = new Date(iso);
-    return Number.isNaN(d.getTime()) ? iso : d.toLocaleString();
-  }
 
   function show(v: unknown): string {
     return v === null || v === undefined ? "–" : valueText(v);
@@ -35,8 +29,8 @@
 <div class="card diff">
   <div class="head">
     <div>
-      <h2>Changes since {when(diff.takenAt[0])}</h2>
-      <p class="muted small mono" title={file}>{file.split(/[\\/]/).pop()}{diff.entity[0] !== diff.entity[1] ? ` · ${diff.entity[0]}` : ""}</p>
+      <h2>Changes since {formatDate(diff.takenAt[0])}</h2>
+      <p class="muted small mono" title={file}>{fileName(file)}{diff.entity[0] !== diff.entity[1] ? ` · ${diff.entity[0]}` : ""}</p>
     </div>
     <span class="count" class:none={count === 0}>{count === 0 ? "No differences" : `${count} ${count === 1 ? "difference" : "differences"}`}</span>
     <button class="mini icon" onclick={onclose} aria-label="Close comparison" title="Close">✕</button>
@@ -68,7 +62,6 @@
   .diff { padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
   .head { display: flex; align-items: center; gap: 12px; }
   .head > div { flex: 1; min-width: 0; }
-  h2 { margin: 0; }
   .small { font-size: 12px; margin: 2px 0 0; }
   .count { font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); white-space: nowrap; }
   .count.none { background: color-mix(in srgb, var(--ok) 14%, transparent); color: var(--ok); }

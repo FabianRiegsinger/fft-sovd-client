@@ -5,14 +5,13 @@
   // files, one per flash block ("Blocks…" or drag and drop anywhere on the
   // window), like `fft-sovd flash-blocks`.
   import { onDestroy, onMount } from "svelte";
-  import { errorText } from "../lib/api";
+  import { api, errorText, fileName, formatSize } from "../lib/api";
   import { refreshSummary, vehicle } from "../lib/connection.svelte";
   import { flashTargets, prefs } from "../lib/settings.svelte";
   import {
     batchApi,
     blocksApi,
     emptyPlan,
-    fileName,
     isArchive,
     onBatchEvent,
     type BatchPlan,
@@ -61,7 +60,7 @@
     mappingChecked = false;
   });
   const blocksReady = $derived(
-    blocks !== null && blockProblems.length === 0 && blocks.target !== "" && plan.steps.length > 0 &&
+    blocks !== null && blockProblems.length === 0 && draft.target.trim() !== "" && plan.steps.length > 0 &&
       (guessed.length === 0 || mappingChecked),
   );
 
@@ -130,16 +129,6 @@
     clearRun();
   }
 
-  // Block targets follow the flash form's target: map again when it changes.
-  let retarget: ReturnType<typeof setTimeout> | undefined;
-  $effect(() => {
-    const t = draft.target.trim();
-    if (!blocks || running || t === blocks.target) return;
-    const path = blocks.path;
-    clearTimeout(retarget);
-    retarget = setTimeout(() => openBlocks(path, t), 400);
-  });
-
   // Drag and drop anywhere on the window: a folder or archive opens as a
   // block set, a .json as a plan, any other file becomes the flash package.
   async function dropped(paths: string[]) {
@@ -201,7 +190,14 @@
     }
   }
 
-  function requestRun() {
+  async function requestRun() {
+    // Map blocks to the form's target only here: a background remap could flash
+    // a stale target or replace the unpacked files of a running batch.
+    const t = draft.target.trim();
+    if (blocks && blocks.target !== t) {
+      await openBlocks(blocks.path, t);
+      if (!blocksReady || blocks?.target !== t) return;
+    }
     if (prefs.value?.flash.confirm ?? true) confirming = true;
     else run();
   }
@@ -221,7 +217,7 @@
 
   async function cancel() {
     cancelling = true;
-    await batchApi.cancel();
+    await api.flashCancel();
   }
 
   let unlisten: (() => void) | undefined;
@@ -267,7 +263,6 @@
   onDestroy(() => {
     unlisten?.();
     unlistenDrop?.();
-    clearTimeout(retarget);
   });
 
   // The card's backdrop-filter would confine a fixed overlay to the card, so
@@ -324,7 +319,7 @@
     <div class="blocks-head">
       <span class="muted">{blocks.set.archive ? "Archive" : "Folder"}</span>
       <span class="mono src" title={blocks.set.source}>{fileName(blocks.set.source)}</span>
-      <span class="muted">→ {blocks.target || "choose a target above"}</span>
+      <span class="muted">→ {draft.target.trim() || "choose a target above"}</span>
     </div>
   {/if}
 
@@ -363,7 +358,7 @@
             {:else if r?.status === "skipped"}
               <div class="sub">skipped</div>
             {:else if blocks}
-              <div class="sub">{((blocks.set.files[i]?.size ?? 0) / 1024).toFixed(1)} KiB{#if blocks.set.files[i]?.hex}&nbsp;· <span class="mono">{hexSpan(blocks.set.files[i].hex!)}</span>{/if}{#if blocks.set.files[i]?.name.includes("/")}&nbsp;· in {blocks.set.files[i].name.split("/").slice(0, -1).join("/")}{/if}</div>
+              <div class="sub">{formatSize(blocks.set.files[i]?.size ?? 0)}{#if blocks.set.files[i]?.hex}&nbsp;· <span class="mono">{hexSpan(blocks.set.files[i].hex!)}</span>{/if}{#if blocks.set.files[i]?.name.includes("/")}&nbsp;· in {blocks.set.files[i].name.split("/").slice(0, -1).join("/")}{/if}</div>
             {:else}
               <label class="sub expect">
                 expect
@@ -449,7 +444,7 @@
       {:else}
         {#if blocks}
           <button class="primary" onclick={requestRun} disabled={!blocksReady || opening}
-            title={blocks.target ? "" : "Choose the target ECU in the form above"}>
+            title={draft.target.trim() ? "" : "Choose the target ECU in the form above"}>
             Flash {plan.steps.length} block{plan.steps.length === 1 ? "" : "s"}
           </button>
         {:else}
@@ -463,10 +458,9 @@
 <style>
   .batch { display: flex; flex-direction: column; gap: 12px; padding: 16px 18px; }
   .head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
-  .head h2 { margin: 0; min-width: 4.5em; max-width: 100%; flex: 0 1 auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .tools { flex: none; }
+  .head h2 { min-width: 4.5em; max-width: 100%; flex: 0 1 auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .dirty { margin-left: 6px; }
-  .tools { display: flex; gap: 6px; }
+  .tools { flex: none; display: flex; gap: 6px; }
   .row-tools { display: flex; gap: 2px; flex: none; }
   .empty { margin: 0; font-size: 13px; }
   .steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }

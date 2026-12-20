@@ -3,14 +3,15 @@
 use std::io::Write;
 
 use fft_core::settings::Settings;
+use sovd_client::flash::wire_name;
 use sovd_client::updates::{UpdateState, UpdateSummary};
 use sovd_client::{EntityRef, SovdClient};
 
 use crate::table::Table;
-use crate::{emit_json, CliError, EntityArg, UpdatesCmd};
+use crate::{emit_json, setting_entity, CliError, EntityArg, UpdatesCmd};
 
 /// `--on`, else the `flash.updatesOn` setting, else vehicle level.
-fn holder(on: Option<&EntityArg>, settings: &Settings) -> Result<Option<EntityRef>, CliError> {
+pub fn holder(on: Option<&EntityArg>, settings: &Settings) -> Result<Option<EntityRef>, CliError> {
     if let Some(e) = on {
         return Ok(Some(e.0.clone()));
     }
@@ -18,9 +19,7 @@ fn holder(on: Option<&EntityArg>, settings: &Settings) -> Result<Option<EntityRe
     if s.is_empty() {
         return Ok(None);
     }
-    s.parse::<EntityArg>()
-        .map(|e| Some(e.0))
-        .map_err(|e| CliError::Usage(format!("setting flash.updatesOn: {e}")))
+    setting_entity(s, "updatesOn").map(Some)
 }
 
 /// `execute completed`, `execute inProgress 40%`, or `registered` before
@@ -29,19 +28,11 @@ pub fn status_text(u: &UpdateSummary) -> String {
     let Some(s) = &u.status else {
         return "registered".into();
     };
-    let mut t = format!("{} {}", wire(&s.phase), wire(&s.status));
+    let mut t = format!("{} {}", wire_name(&s.phase), wire_name(&s.status));
     if let (Some(p), UpdateState::InProgress) = (s.progress, s.status) {
         t = format!("{t} {p}%");
     }
     t
-}
-
-/// How a unit enum is spelled on the wire, e.g. `inProgress`.
-fn wire(v: &impl serde::Serialize) -> String {
-    serde_json::to_value(v)
-        .ok()
-        .and_then(|v| v.as_str().map(str::to_owned))
-        .unwrap_or_default()
 }
 
 pub async fn run(

@@ -73,7 +73,7 @@ pub async fn take(
         taken_at: timestamp(std::time::SystemTime::now()),
         tool: tool.to_owned(),
         base_url: client.base_url().to_string(),
-        entity: entity.segments().join("/"),
+        entity: entity.to_string(),
         capabilities,
         sw_version,
         data,

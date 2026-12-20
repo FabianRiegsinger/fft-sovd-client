@@ -440,19 +440,10 @@ impl SovdClient {
         &self,
         req: reqwest::RequestBuilder,
     ) -> Result<(reqwest::StatusCode, T)> {
-        let resp = req.send().await.map_err(|e| self.transport(e))?;
+        let resp = self.send(req).await?;
         let status = resp.status();
         let url = resp.url().to_string();
         let bytes = resp.bytes().await.map_err(|e| self.transport(e))?;
-        if !status.is_success() {
-            let body = serde_json::from_slice::<GenericError>(&bytes)
-                .ok()
-                .map(Box::new);
-            let raw = body
-                .is_none()
-                .then(|| String::from_utf8_lossy(&bytes).into_owned());
-            return Err(Error::Status { status, body, raw });
-        }
         serde_json::from_slice(&bytes)
             .map(|v| (status, v))
             .map_err(|source| Error::Decode { url, source })
@@ -462,10 +453,16 @@ impl SovdClient {
     /// (`202 Accepted`, `204 No Content`), mapping error statuses to
     /// [`Error::Status`].
     pub(crate) async fn send_empty(&self, req: reqwest::RequestBuilder) -> Result<()> {
+        self.send(req).await.map(drop)
+    }
+
+    /// Sends a request and returns the success answer, mapping error statuses
+    /// to [`Error::Status`].
+    pub(crate) async fn send(&self, req: reqwest::RequestBuilder) -> Result<reqwest::Response> {
         let resp = req.send().await.map_err(|e| self.transport(e))?;
         let status = resp.status();
         if status.is_success() {
-            return Ok(());
+            return Ok(resp);
         }
         let bytes = resp.bytes().await.map_err(|e| self.transport(e))?;
         let body = serde_json::from_slice::<GenericError>(&bytes)
@@ -494,7 +491,7 @@ impl SovdClient {
         Ok(coll.items)
     }
 
-    fn transport(&self, e: reqwest::Error) -> Error {
+    pub(crate) fn transport(&self, e: reqwest::Error) -> Error {
         match (e.is_timeout(), self.timeout) {
             (true, Some(d)) => Error::Timeout(d),
             _ => Error::Transport(e),
@@ -502,7 +499,8 @@ impl SovdClient {
     }
 }
 
-fn with<'a>(entity: &'a EntityRef, tail: &[&'a str]) -> Vec<&'a str> {
+/// The entity's path segments, then `tail`.
+pub(crate) fn with<'a>(entity: &'a EntityRef, tail: &[&'a str]) -> Vec<&'a str> {
     let mut segs = entity.segments();
     segs.extend_from_slice(tail);
     segs

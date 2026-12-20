@@ -14,6 +14,8 @@
   import { onMount } from "svelte";
   import { active, flashTargets, loadSettings, parseEntity, prefs, saveSettings, type ServerProfile } from "./lib/settings.svelte";
 
+  const modKey = navigator.platform.startsWith("Mac") ? "⌘" : "Ctrl+";
+
   let url = $state("http://127.0.0.1:7690/sovd");
 
   onMount(() => {
@@ -96,7 +98,7 @@
     const name = saveName.trim();
     if (!name || !url.trim() || !prefs.value) return;
     const s = $state.snapshot(prefs.value);
-    s.servers = [...(s.servers ?? []).filter((p) => p.name.toLowerCase() !== name.toLowerCase()), { name, url: url.trim() }];
+    s.servers = [...s.servers.filter((p) => p.name.toLowerCase() !== name.toLowerCase()), { name, url: url.trim() }];
     await saveSettings(s).catch((err) => (error = errorText(err)));
     saveName = "";
     saving = false;
@@ -181,13 +183,13 @@
       class="gear"
       class:active={activityOpen}
       onclick={toggleActivity}
-      title="Activity log ({navigator.platform.startsWith('Mac') ? '⌘' : 'Ctrl+'}L)"
+      title="Activity log ({modKey}L)"
       aria-label="Activity log"
       aria-pressed={activityOpen}
     >
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3 8 4-16 3 8h4" /></svg>
     </button>
-    <button class="gear" onclick={openSettings} title="Settings ({navigator.platform.startsWith('Mac') ? '⌘' : 'Ctrl+'},)" aria-label="Settings">
+    <button class="gear" onclick={openSettings} title="Settings ({modKey},)" aria-label="Settings">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" /></svg>
     </button>
   </header>
@@ -229,7 +231,7 @@
           </div>
         {/if}
         <p class="hint muted">
-          Defaults, timeout and token are in Settings ({navigator.platform.startsWith("Mac") ? "⌘," : "Ctrl+,"}).
+          Defaults, timeout and token are in Settings ({modKey},).
         </p>
         <p class="hint muted">
           No server at hand? Run <span class="mono">server/start.sh</span> from the repository for a local

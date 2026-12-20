@@ -7,7 +7,7 @@ use sovd_client::{DataQuery, EntityRef, FaultQuery, SovdClient};
 
 use crate::table::Table;
 use crate::values;
-use crate::{emit_json, CliError, DataCmd, FaultsCmd};
+use crate::{emit_json, CliError, DataCmd, FaultsCmd, TOOL};
 
 /// `fft-sovd snapshot`: one JSON document about `entity`, to stdout or a file.
 pub(crate) async fn run_snapshot(
@@ -17,8 +17,7 @@ pub(crate) async fn run_snapshot(
     json: bool,
     out: &mut impl Write,
 ) -> Result<(), CliError> {
-    let tool = concat!("fft-sovd ", env!("CARGO_PKG_VERSION"));
-    let snap = fft_core::snapshot::take(client, entity, tool).await?;
+    let snap = fft_core::snapshot::take(client, entity, TOOL).await?;
     let Some(p) = output else {
         return emit_json(out, &snap);
     };
@@ -199,7 +198,7 @@ pub(crate) async fn run_faults(
             if json {
                 return emit_json(out, &serde_json::json!({ "cleared": cleared }));
             }
-            let where_ = entity.0.segments().join("/");
+            let where_ = &entity.0;
             match cleared.len() {
                 0 => writeln!(out, "No faults to clear on {where_}.")?,
                 n => writeln!(

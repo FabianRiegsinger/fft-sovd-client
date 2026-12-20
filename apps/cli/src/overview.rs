@@ -7,7 +7,7 @@ use serde::Serialize;
 use sovd_client::{EntityRef, FaultQuery, SovdClient};
 
 use crate::table::Table;
-use crate::CliError;
+use crate::{emit_json, CliError};
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -42,9 +42,7 @@ pub(crate) async fn run(
     });
     let rows = futures_util::future::join_all(reads).await;
     if json {
-        serde_json::to_writer_pretty(&mut *out, &rows)?;
-        writeln!(out)?;
-        return Ok(());
+        return emit_json(out, &rows);
     }
     let mut t = Table::new(["ID", "NAME", "SOFTWARE", "FAULTS"]);
     for r in &rows {

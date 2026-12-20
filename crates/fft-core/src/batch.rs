@@ -24,10 +24,10 @@ use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 use sovd_client::flash::{software_version, FlashEvent, FlashMode, FlashPlan};
-use sovd_client::{EntityKind, EntityRef, SovdClient};
+use sovd_client::{EntityRef, SovdClient};
 use tokio_util::sync::CancellationToken;
 
-use crate::settings::{FlashModeSetting, Settings};
+use crate::settings::Settings;
 
 /// Settings a step may set; missing ones come from `defaults`, then the settings.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -214,8 +214,9 @@ impl BatchPlan {
             .as_ref()
             .or(dflt.upload_to.as_ref())
             .unwrap_or(&fallback.upload_to);
-        let upload_to = parse_entity(upload_to)
-            .ok_or_else(|| err(format!("uploadTo {upload_to:?} is not kind/id")))?;
+        let upload_to = upload_to
+            .parse()
+            .map_err(|_| err(format!("uploadTo {upload_to:?} is not kind/id")))?;
         let updates_on = own
             .updates_on
             .as_ref()
@@ -225,14 +226,11 @@ impl BatchPlan {
             None
         } else {
             Some(
-                parse_entity(updates_on)
-                    .ok_or_else(|| err(format!("updatesOn {updates_on:?} is not kind/id")))?,
+                updates_on
+                    .parse()
+                    .map_err(|_| err(format!("updatesOn {updates_on:?} is not kind/id")))?,
             )
         };
-        let mode = own.mode.or(dflt.mode).unwrap_or(match fallback.mode {
-            FlashModeSetting::Automated => FlashMode::Automated,
-            FlashModeSetting::Stepwise => FlashMode::Stepwise,
-        });
         let timeout = own
             .phase_timeout_secs
             .or(dflt.phase_timeout_secs)
@@ -249,7 +247,7 @@ impl BatchPlan {
             update_name: step.update_name.clone(),
             target_entity: step.target.trim().to_owned(),
             updates_entity,
-            mode,
+            mode: own.mode.or(dflt.mode).unwrap_or(fallback.mode),
             poll_interval_ms: own.poll_ms.or(dflt.poll_ms).unwrap_or(fallback.poll_ms),
             phase_timeout_secs: (timeout > 0).then_some(timeout),
             lost_contact_secs: fallback.lost_contact_secs,
@@ -273,25 +271,6 @@ impl BatchPlan {
             },
         })
     }
-}
-
-/// `apps/update-example` -> app `update-example`.
-#[must_use]
-pub fn parse_entity(text: &str) -> Option<EntityRef> {
-    let mut parts = text.split('/').filter(|p| !p.is_empty());
-    let kind = match parts.next()?.to_ascii_lowercase().as_str() {
-        "component" | "components" | "c" => EntityKind::Component,
-        "app" | "apps" | "a" => EntityKind::App,
-        "area" | "areas" => EntityKind::Area,
-        "function" | "functions" | "f" => EntityKind::Function,
-        _ => return None,
-    };
-    let id = parts.next()?;
-    let mut e = EntityRef::new(kind, id);
-    for sub in parts {
-        e = e.child(sub);
-    }
-    Some(e)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -362,14 +341,14 @@ impl BatchReport {
     }
 }
 
-fn file_name(p: &Path) -> String {
+pub(crate) fn file_name(p: &Path) -> String {
     p.file_name().map_or_else(
         || p.display().to_string(),
         |n| n.to_string_lossy().into_owned(),
     )
 }
 
-fn ms(t: Instant) -> u64 {
+pub(crate) fn ms(t: Instant) -> u64 {
     u64::try_from(t.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
 
@@ -409,15 +388,15 @@ pub fn version_problem(
     None
 }
 
-/// Runs `plans` one after the other. Each step reads `sw.version` before and
+/// Runs `plans`, resolved from `steps`, one after the other. Each step reads `sw.version` before and
 /// after (when `check_version`), and then fails if it does not match the step's
-/// `expect`. After a failure the rest are skipped unless `continue_on_error`.
+/// `expect_version`. After a failure the rest are skipped unless `continue_on_error`.
 /// Cancelling stops the running step and skips the rest.
 #[allow(clippy::too_many_lines, reason = "one loop over the steps")]
 pub async fn run_batch(
     client: &SovdClient,
     plans: &[FlashPlan],
-    expect: &[Option<String>],
+    steps: &[BatchStep],
     continue_on_error: bool,
     versions: VersionPolicy,
     cancel: CancellationToken,
@@ -480,7 +459,7 @@ pub async fn run_batch(
                 &target,
                 before.as_deref(),
                 after.as_deref(),
-                expect.get(index).and_then(Option::as_deref),
+                steps.get(index).and_then(|s| s.expect_version.as_deref()),
                 versions.require_change,
             ) {
                 Some(problem) => (StepStatus::Failed, Some(id), Some(problem)),

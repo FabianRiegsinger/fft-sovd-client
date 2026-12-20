@@ -8,7 +8,7 @@ use crate::error::CommandResult;
 use crate::state::AppState;
 
 fn holder(on: Option<&EntityRef>) -> String {
-    on.map_or_else(|| "vehicle".into(), |e| e.segments().join("/"))
+    on.map_or_else(|| "vehicle".into(), ToString::to_string)
 }
 
 /// `fft-sovd updates list [--on ENTITY]`

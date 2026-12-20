@@ -9,7 +9,6 @@ use std::sync::Arc;
 use fft_core::batch::{run_batch, BatchEvent, BatchPlan};
 use serde::Deserialize;
 use tauri::{AppHandle, Emitter, Manager, State};
-use tokio_util::sync::CancellationToken;
 
 use crate::commands::flash::FlashState;
 use crate::error::{CommandError, CommandResult};
@@ -17,23 +16,18 @@ use crate::state::AppState;
 
 pub const BATCH_EVENT: &str = "sovd://batch";
 
-#[allow(clippy::needless_pass_by_value)] // used as map_err(plan_error)
-fn plan_error(e: fft_core::batch::BatchError) -> CommandError {
-    CommandError::Sovd(e.to_string())
-}
-
 /// Reads a plan file; package paths come back absolute.
 #[tauri::command]
 #[allow(clippy::needless_pass_by_value)] // Tauri hands commands owned arguments
 pub fn batch_open(path: PathBuf) -> CommandResult<BatchPlan> {
-    BatchPlan::open(&path).map_err(plan_error)
+    BatchPlan::open(&path).map_err(CommandError::other)
 }
 
 /// Writes a plan file; packages next to it are stored relative.
 #[tauri::command]
 #[allow(clippy::needless_pass_by_value)] // Tauri hands commands owned arguments
 pub fn batch_save(path: PathBuf, plan: BatchPlan) -> CommandResult<()> {
-    plan.save(&path).map_err(plan_error)
+    plan.save(&path).map_err(CommandError::other)
 }
 
 /// Where uploads and updates go when neither the step nor the plan says;
@@ -63,23 +57,12 @@ pub async fn batch_start(
             settings.flash.updates_on = u;
         }
     }
-    let plans = plan.resolve(Path::new(""), &settings).map_err(plan_error)?;
+    let plans = plan
+        .resolve(Path::new(""), &settings)
+        .map_err(CommandError::other)?;
     let client = state.client().await?;
-    let cancel = {
-        let mut running = flash.running.lock().await;
-        if running.is_some() {
-            return Err(CommandError::Sovd("A flash is already running".into()));
-        }
-        let token = CancellationToken::new();
-        *running = Some(token.clone());
-        token
-    };
+    let cancel = flash.begin().await?;
 
-    let expect: Vec<Option<String>> = plan
-        .steps
-        .iter()
-        .map(|s| s.expect_version.clone())
-        .collect();
     let log = state.log();
     log.log(
         "usage",
@@ -127,13 +110,12 @@ pub async fn batch_start(
         check: settings.flash.check_version,
         require_change: settings.flash.require_version_change,
     };
-    let continue_on_error = plan.continue_on_error;
     tauri::async_runtime::spawn(async move {
         run_batch(
             &client,
             &plans,
-            &expect,
-            continue_on_error,
+            &plan.steps,
+            plan.continue_on_error,
             versions,
             cancel,
             sink,

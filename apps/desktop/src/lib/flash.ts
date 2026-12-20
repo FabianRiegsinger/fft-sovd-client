@@ -82,18 +82,6 @@ export function isFinal(stage: FlashStage): boolean {
   return stage === "completed" || stage === "failed" || stage === "cancelled";
 }
 
-export function formatBytes(n: number): string {
-  if (n < 1024) return `${n} B`;
-  const units = ["KB", "MB", "GB"];
-  let v = n / 1024;
-  let i = 0;
-  while (v >= 1024 && i < units.length - 1) {
-    v /= 1024;
-    i++;
-  }
-  return `${v.toFixed(v < 10 ? 1 : 0)} ${units[i]}`;
-}
-
 /**
  * Why a flash the server completed still did not take, judged by the
  * software version read before and after (same rule as the CLI and batch).

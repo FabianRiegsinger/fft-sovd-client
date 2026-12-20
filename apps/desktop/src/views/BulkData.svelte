@@ -1,7 +1,7 @@
 <script lang="ts">
   // Files the selected entity stores (`fft-sovd bulk-data`): uploaded
   // packages, logs, calibration sets, by category. Download, upload, delete.
-  import { api, errorText, formatSize, type BulkCategory, type BulkFile } from "../lib/api";
+  import { api, errorText, fileName, formatDate, formatSize, type BulkCategory, type BulkFile } from "../lib/api";
   import type { EntityRef } from "../lib/flash";
 
   let { entity }: { entity: EntityRef } = $props();
@@ -12,8 +12,8 @@
   let message = $state<{ ok: boolean; text: string } | null>(null);
   let confirmAll = $state<string | null>(null);
 
-  const key = (e: EntityRef) => [e.kind, e.id, ...(e.sub ?? [])].join("/");
-  const entityPath = $derived(`${entity.kind}s/${[entity.id, ...(entity.sub ?? [])].join("/")}`);
+  const key = (e: EntityRef) => `${e.kind}s/${[e.id, ...(e.sub ?? [])].join("/")}`;
+  const entityPath = $derived(key(entity));
   let current = "";
   const total = $derived(cats?.reduce((n, c) => n + c.files.length, 0) ?? 0);
 
@@ -43,38 +43,38 @@
     }, 5000);
   }
 
+  /** Runs one action with its button busy; a failure shows as the message. */
+  async function act(what: string, action: () => Promise<void>) {
+    busy = what;
+    try {
+      await action();
+    } catch (err) {
+      flash(false, errorText(err));
+    } finally {
+      busy = null;
+    }
+  }
+
   async function download(category: string, f: BulkFile) {
     const { save } = await import("@tauri-apps/plugin-dialog");
     const path = await save({ title: `Download ${f.id}`, defaultPath: f.name ?? f.id });
     if (!path) return;
-    busy = `dl:${category}/${f.id}`;
-    try {
+    await act(`dl:${category}/${f.id}`, async () => {
       const n = await api.downloadBulkData(entity, category, f.id, path);
-      flash(true, `Saved ${path.split(/[\\/]/).pop()} (${formatSize(n)})`);
-    } catch (err) {
-      flash(false, errorText(err));
-    } finally {
-      busy = null;
-    }
+      flash(true, `Saved ${fileName(path)} (${formatSize(n)})`);
+    });
   }
 
-  async function remove(category: string, f: BulkFile) {
-    busy = `rm:${category}/${f.id}`;
-    try {
+  const remove = (category: string, f: BulkFile) =>
+    act(`rm:${category}/${f.id}`, async () => {
       await api.deleteBulkData(entity, category, f.id);
       const c = cats?.find((c) => c.category === category);
       if (c) c.files = c.files.filter((x) => x.id !== f.id);
-    } catch (err) {
-      flash(false, errorText(err));
-    } finally {
-      busy = null;
-    }
-  }
+    });
 
   async function removeAll(category: string) {
     confirmAll = null;
-    busy = `all:${category}`;
-    try {
+    await act(`all:${category}`, async () => {
       const r = await api.deleteBulkCategory(entity, category);
       if (r.errors.length) {
         flash(false, `${r.errors.length} not deleted: ${r.errors.map((e) => `${e.id} (${e.error.message})`).join(", ")}`);
@@ -82,33 +82,18 @@
         flash(true, `Deleted ${r.deleted_ids.length || "every"} file${r.deleted_ids.length === 1 ? "" : "s"} in ${category}`);
       }
       await load();
-    } catch (err) {
-      flash(false, errorText(err));
-    } finally {
-      busy = null;
-    }
+    });
   }
 
   async function upload(category: string) {
     const { open } = await import("@tauri-apps/plugin-dialog");
     const path = await open({ title: `Upload into ${category}`, multiple: false, directory: false });
     if (typeof path !== "string") return;
-    busy = `up:${category}`;
-    try {
+    await act(`up:${category}`, async () => {
       const uri = await api.uploadBulkData(entity, category, path);
       flash(true, `Uploaded as ${uri}`);
       await load();
-    } catch (err) {
-      flash(false, errorText(err));
-    } finally {
-      busy = null;
-    }
-  }
-
-  function when(iso?: string): string {
-    if (!iso) return "";
-    const d = new Date(iso);
-    return Number.isNaN(d.getTime()) ? iso : d.toLocaleString();
+    });
   }
 </script>
 
@@ -153,7 +138,7 @@
                 <span class="text">
                   <span class="name">{f.name ?? f.id}</span>
                   <span class="meta mono" title={f.hash ? `${f.hash_algorithm ?? "hash"} ${f.hash}` : undefined}>
-                    {[f.name && f.name !== f.id ? f.id : null, f.size !== undefined ? formatSize(f.size) : null, when(f.creation_date), f.mimetype]
+                    {[f.name && f.name !== f.id ? f.id : null, f.size !== undefined ? formatSize(f.size) : null, f.creation_date && formatDate(f.creation_date), f.mimetype]
                       .filter(Boolean)
                       .join(" · ")}
                   </span>
@@ -192,5 +177,4 @@
   .meta { font-size: 10.5px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .x { flex: none; width: 24px; height: 24px; padding: 0; font-size: 10px; display: grid; place-items: center; }
   .msg.ok { color: var(--ok); }
-  .error { color: var(--danger); }
 </style>
