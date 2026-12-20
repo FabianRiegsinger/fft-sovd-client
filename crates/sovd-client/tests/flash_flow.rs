@@ -447,7 +447,7 @@ async fn transient_status_errors_are_retried() {
         .message
         .as_deref()
         .is_some_and(|m| m.starts_with("Lost contact"))));
-    assert!(state.lock().unwrap().deleted.is_empty());
+    assert_eq!(state.lock().unwrap().deleted, Vec::<String>::new());
 }
 
 #[tokio::test]
@@ -532,7 +532,7 @@ async fn cancel_during_execute_detaches_and_keeps_the_update() {
         .as_deref()
         .unwrap()
         .contains("may still be flashing"));
-    assert!(state.lock().unwrap().deleted.is_empty());
+    assert_eq!(state.lock().unwrap().deleted, Vec::<String>::new());
 }
 
 #[tokio::test]
