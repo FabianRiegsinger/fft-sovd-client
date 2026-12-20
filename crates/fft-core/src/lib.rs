@@ -7,6 +7,7 @@ pub mod activity;
 pub mod batch;
 pub mod blockset;
 pub mod faults;
+pub mod flash_lock;
 pub mod log_reader;
 pub mod operations;
 pub mod paths;

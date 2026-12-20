@@ -133,3 +133,9 @@ export function emptyPlan(): BatchPlan {
 export function fileName(path: string): string {
   return path.split(/[\\/]/).pop() ?? path;
 }
+
+/** `0x08000000–0x0800FFFF`: the addresses an Intel HEX file writes. */
+export function hexSpan(h: HexSummary): string {
+  const f = (n: number) => "0x" + n.toString(16).toUpperCase().padStart(8, "0");
+  return `${f(h.start)}–${f(Math.max(h.start, h.end - 1))}`;
+}

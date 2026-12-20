@@ -1052,6 +1052,8 @@ pub mod exit {
     pub const FLASH: u8 = 5;
     /// The flash completed but the ECU's version says it did not take.
     pub const VERIFY: u8 = 6;
+    /// Another fft-sovd process is flashing the same ECU.
+    pub const BUSY: u8 = 7;
     /// Stopped with Ctrl-C (the ECU may still be flashing).
     pub const CANCELLED: u8 = 130;
 }
@@ -1078,6 +1080,7 @@ impl CliError {
                 F::LostContact { .. } => exit::CONNECTION,
                 F::UpdateExists(_) => exit::SERVER,
                 F::Cancelled | F::Detached { .. } => exit::CANCELLED,
+                F::Busy(_) => exit::BUSY,
                 F::Package(_) | F::InvalidHex { .. } => exit::USAGE,
                 F::PhaseFailed { .. }
                 | F::Timeout { .. }

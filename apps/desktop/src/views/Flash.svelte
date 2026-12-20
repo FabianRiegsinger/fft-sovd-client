@@ -11,6 +11,7 @@
     pickPackage,
     type EntityKind,
     type FlashEvent,
+    versionProblem,
     type FlashMode,
     type FlashStage,
   } from "../lib/flash";
@@ -173,11 +174,8 @@
   // flash did not take (expected version, or "must change" in Settings).
   const verifyProblem = $derived.by(() => {
     if (!flashed || flashed.after === undefined || current?.stage !== "completed") return null;
-    const want = flashed.expect;
-    if (want && flashed.after !== want) return `${flashed.target} reports ${flashed.after ?? "no version"}, expected ${want}`;
-    if ((prefs.value?.flash.requireVersionChange ?? false) && flashed.after === flashed.before)
-      return `${flashed.target} still reports ${flashed.after ?? "no version"}`;
-    return null;
+    return versionProblem(flashed.target, flashed.before, flashed.after, flashed.expect,
+      prefs.value?.flash.requireVersionChange ?? false);
   });
 
   async function readVersionAfter() {
